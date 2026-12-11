@@ -8,7 +8,7 @@ export default async function QuickAddPage() {
 
   if (!authData.user) redirect("/auth?next=/quick-add");
 
-  const [boards, groups, columns, automations] = await Promise.all([
+  const [boards, groups, columns, automations, projects] = await Promise.all([
     supabase
       .from("boards")
       .select("*")
@@ -22,6 +22,11 @@ export default async function QuickAddPage() {
       .select("*")
       .eq("enabled", true)
       .order("created_at"),
+    supabase
+      .from("projects")
+      .select("id, key, name, color")
+      .is("archived_at", null)
+      .order("name"),
   ]);
 
   return (
@@ -31,11 +36,13 @@ export default async function QuickAddPage() {
       groups={groups.data ?? []}
       columns={columns.data ?? []}
       automations={automations.data ?? []}
+      projects={projects.data ?? []}
       initialError={
         boards.error?.message ??
         groups.error?.message ??
         columns.error?.message ??
         automations.error?.message ??
+        projects.error?.message ??
         null
       }
     />

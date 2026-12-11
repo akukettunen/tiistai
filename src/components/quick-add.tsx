@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Layers3, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { ColumnSettings } from "@/lib/planning";
+import { TICKET_TYPES, type TicketType } from "@/lib/projects";
 
 type Board = {
   id: string;
@@ -37,12 +38,22 @@ type Automation = {
   enabled: boolean;
 };
 
+type QuickProject = {
+  id: string;
+  key: string;
+  name: string;
+  color: string;
+};
+
+type Target = "board" | "project";
+
 type Props = {
   userId: string;
   boards: Board[];
   groups: Group[];
   columns: BoardColumn[];
   automations: Automation[];
+  projects: QuickProject[];
   initialError: string | null;
 };
 
@@ -52,6 +63,7 @@ export function QuickAdd({
   groups,
   columns,
   automations,
+  projects,
   initialError,
 }: Props) {
   const supabase = useMemo(() => createClient(), []);
@@ -67,6 +79,12 @@ export function QuickAdd({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
   const [savedTitle, setSavedTitle] = useState<string | null>(null);
+  // A project takes only a title and a type; the ticket lands in Triage.
+  const [target, setTarget] = useState<Target>(boards.length === 0 && projects.length > 0 ? "project" : "board");
+  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  const [ticketType, setTicketType] = useState<TicketType>("feature");
+  const [savedTicket, setSavedTicket] = useState<{ key: string; href: string } | null>(null);
+  const project = projects.find((entry) => entry.id === projectId);
 
   const board = boards.find((entry) => entry.id === boardId);
   const boardGroups = groups.filter((group) => group.board_id === boardId);
@@ -87,9 +105,15 @@ export function QuickAdd({
         : (availableGroups[0]?.id ?? "");
       setBoardId(nextBoardId);
       setGroupId(nextGroupId);
+      const storedProjectId = window.localStorage.getItem("tuesday.quickAdd.projectId");
+      if (projects.some((entry) => entry.id === storedProjectId)) setProjectId(storedProjectId!);
+      const storedTarget = window.localStorage.getItem("tuesday.quickAdd.target");
+      if (projects.length > 0 && boards.length > 0 && (storedTarget === "project" || storedTarget === "board")) {
+        setTarget(storedTarget);
+      }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [boards, defaultBoardId, groups]);
+  }, [boards, defaultBoardId, groups, projects]);
 
   function selectBoard(nextBoardId: string) {
     const firstGroup = groups
@@ -106,6 +130,46 @@ export function QuickAdd({
     setValues({});
     setSavedTitle(null);
     setError(null);
+  }
+
+  function selectTarget(next: Target) {
+    setTarget(next);
+    window.localStorage.setItem("tuesday.quickAdd.target", next);
+    setError(null);
+  }
+
+  function selectProject(nextProjectId: string) {
+    setProjectId(nextProjectId);
+    window.localStorage.setItem("tuesday.quickAdd.projectId", nextProjectId);
+    setError(null);
+  }
+
+  async function submitTicket(event: FormEvent) {
+    event.preventDefault();
+    const cleanTitle = title.trim();
+    if (!cleanTitle || !project) return;
+    setSaving(true);
+    setError(null);
+    const { data, error: insertError } = await supabase
+      .from("tickets")
+      .insert({
+        owner_id: userId,
+        project_id: project.id,
+        title: cleanTitle,
+        type: ticketType,
+        status: "triage",
+      })
+      .select("number")
+      .single<{ number: number }>();
+    if (insertError || !data) {
+      setError(insertError?.message ?? "Tiketin luonti epäonnistui.");
+    } else {
+      const key = `${project.key}-${data.number}`;
+      setSavedTicket({ key, href: `/projects/${project.key}?tab=tickets&ticket=${key}` });
+      setSavedTitle(cleanTitle);
+      setTitle("");
+    }
+    setSaving(false);
   }
 
   function selectGroup(nextGroupId: string) {
@@ -157,6 +221,7 @@ export function QuickAdd({
     if (insertError) {
       setError(insertError.message);
     } else {
+      setSavedTicket(null);
       setSavedTitle(cleanTitle);
       setTitle("");
       setValues({});
@@ -171,7 +236,9 @@ export function QuickAdd({
           <span className="mx-auto grid size-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
             <Check size={23} />
           </span>
-          <h1 className="mt-5 text-xl font-semibold">Kohde lisätty</h1>
+          <h1 className="mt-5 text-xl font-semibold">
+            {savedTicket ? `Tiketti ${savedTicket.key} lisätty` : "Kohde lisätty"}
+          </h1>
           <p className="mt-1 truncate text-sm text-[#777584]">{savedTitle}</p>
           <button
             className="mt-6 h-11 w-full rounded-lg bg-[#6c63ff] text-sm font-semibold text-white"
@@ -180,10 +247,10 @@ export function QuickAdd({
             Lisää toinen
           </button>
           <Link
-            href="/board"
+            href={savedTicket?.href ?? "/board"}
             className="mt-2 block rounded-lg py-3 text-sm font-medium text-[#656273]"
           >
-            Avaa taulu
+            {savedTicket ? "Avaa projekti" : "Avaa taulu"}
           </Link>
         </div>
       </main>
@@ -209,6 +276,104 @@ export function QuickAdd({
       </header>
 
       <div className="mx-auto max-w-2xl px-4 py-6 sm:py-10">
+        {projects.length > 0 && boards.length > 0 && (
+          <div
+            role="group"
+            aria-label="Kohde"
+            className="mb-6 inline-grid grid-cols-2 gap-1 rounded-xl bg-[#ececf2] p-1"
+          >
+            {(
+              [
+                ["board", "Taulu"],
+                ["project", "Projekti"],
+              ] as const
+            ).map(([value, text]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={target === value}
+                onClick={() => selectTarget(value)}
+                className={`h-9 rounded-lg px-5 text-sm font-semibold ${
+                  target === value ? "bg-white text-[#29283a] shadow-sm" : "text-[#6e6c7d]"
+                }`}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {target === "project" && (
+          <>
+            <section>
+              <h1 className="text-sm font-semibold text-[#302e40]">Projekti</h1>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {projects.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={projectId === entry.id}
+                    className={`inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium transition ${
+                      projectId === entry.id
+                        ? "border-[#6c63ff] bg-[#efedff] text-[#5148df]"
+                        : "border-[#dedde5] bg-white text-[#595767]"
+                    }`}
+                    onClick={() => selectProject(entry.id)}
+                  >
+                    <span className="size-2.5 rounded-sm" style={{ backgroundColor: entry.color }} />
+                    {entry.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+            {project && (
+              <form className="mt-8 space-y-6" onSubmit={submitTicket}>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-semibold text-[#302e40]">Tiketin otsikko</span>
+                  <input
+                    autoFocus
+                    className="h-12 w-full rounded-xl border border-[#dedde5] bg-white px-4 text-base outline-none focus:border-[#6c63ff]"
+                    placeholder="Mitä pitää tehdä?"
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    required
+                  />
+                </label>
+                <div>
+                  <p className="mb-2 text-sm font-semibold text-[#302e40]">Tyyppi</p>
+                  <div className="flex flex-wrap gap-2">
+                    {TICKET_TYPES.map((type) => (
+                      <button
+                        key={type.id}
+                        type="button"
+                        aria-pressed={ticketType === type.id}
+                        className={`inline-flex h-9 items-center rounded-full border px-4 text-sm font-medium ${
+                          ticketType === type.id
+                            ? "border-[#6c63ff] bg-[#efedff] text-[#5148df]"
+                            : "border-[#dedde5] bg-white text-[#595767]"
+                        }`}
+                        onClick={() => setTicketType(type.id)}
+                      >
+                        {type.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {error && <p className="rounded-lg bg-red-50 px-3 py-2.5 text-sm text-red-700">{error}</p>}
+                <button
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#6c63ff] text-sm font-semibold text-white disabled:opacity-50"
+                  disabled={saving || !title.trim()}
+                >
+                  <Plus size={18} />
+                  {saving ? "Lisätään…" : `Lisää tiketti (${project.key}, Triage)`}
+                </button>
+              </form>
+            )}
+          </>
+        )}
+
+        {target === "board" && (
+        <>
         <section>
           <h1 className="text-sm font-semibold text-[#302e40]">Taulu</h1>
           {boards.length === 0 ? (
@@ -309,6 +474,8 @@ export function QuickAdd({
               {saving ? "Lisätään…" : "Lisää kohde"}
             </button>
           </form>
+        )}
+        </>
         )}
       </div>
     </main>
