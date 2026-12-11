@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   BOARD_STATUSES,
   EMPTY_FILTERS,
-  defaultTab,
   featureProgress,
   fetchAllRows,
   filterTickets,
@@ -65,6 +64,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
     tag_ids: [],
+    checklist: [],
     ...patch,
   };
 }
@@ -140,15 +140,6 @@ describe("ticket keys", () => {
     for (const bad of ["TII", "TII-", "TII-0", "TII-4x", "-4", ""]) {
       expect(parseTicketKey(bad)).toBeNull();
     }
-  });
-});
-
-describe("defaultTab", () => {
-  it("opens live projects on tickets and the rest on features", () => {
-    expect(defaultTab("live")).toBe("tickets");
-    expect(defaultTab("building")).toBe("roadmap");
-    expect(defaultTab("idea")).toBe("features");
-    expect(defaultTab("on_hold")).toBe("features");
   });
 });
 

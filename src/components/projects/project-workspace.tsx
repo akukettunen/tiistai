@@ -36,7 +36,6 @@ import {
 } from "@/lib/projects";
 import { createClient } from "@/lib/supabase/client";
 import { FeaturePanel } from "./feature-panel";
-import { FeaturesTab } from "./features-tab";
 import { MilestonePanel } from "./milestone-panel";
 import { RoadmapTab } from "./roadmap-tab";
 import { ProjectSettings } from "./project-settings";
@@ -104,8 +103,7 @@ function setQueryParam(name: string, value: string | null) {
 }
 
 const TABS: { id: ProjectTab; label: string }[] = [
-  { id: "roadmap", label: "Roadmap" },
-  { id: "features", label: "Featuret" },
+  { id: "plan", label: "Suunnitelma" },
   { id: "tickets", label: "Tiketit" },
 ];
 
@@ -717,13 +715,7 @@ export function ProjectWorkspace({
         </div>
 
         <main className="min-h-0 flex-1 overflow-auto">
-          {tab === "roadmap" ? (
-            <RoadmapTab />
-          ) : tab === "features" ? (
-            <FeaturesTab />
-          ) : (
-            <TicketsTab view={view} onViewChange={selectView} />
-          )}
+          {tab === "plan" ? <RoadmapTab /> : <TicketsTab view={view} onViewChange={selectView} />}
         </main>
 
         {/* Panels stack in this order: a feature opened from a milestone sits on top of it. */}

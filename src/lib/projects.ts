@@ -81,12 +81,16 @@ export type Milestone = {
   updated_at: string;
 };
 
+/** An area says which part of the product a ticket touches; a label is a free-form tag. */
+export type TagKind = "label" | "area";
+
 export type Tag = {
   id: string;
   owner_id: string;
   project_id: string;
   name: string;
   color: string;
+  kind: TagKind;
   created_at: string;
   updated_at: string;
 };
@@ -111,6 +115,8 @@ export type Ticket = {
   planned_week: string | null;
   planned_day: string | null;
   completed_at: string | null;
+  /** Optional todos. They do not affect status or progress. */
+  checklist: ChecklistItem[];
   position: number;
   created_at: string;
   updated_at: string;
@@ -383,12 +389,197 @@ export function templateToChecklist(template: string[]): ChecklistItem[] {
 // Views
 // ---------------------------------------------------------------------------
 
-export type ProjectTab = "roadmap" | "features" | "tickets";
+export type ProjectTab = "plan" | "tickets";
 
-/** Tab a project opens on: building works toward a milestone, live handles incoming tickets. */
+/** The tab a `?tab=` value names. Old roadmap and features links open the plan. */
+export function parseTab(value: string | undefined): ProjectTab | null {
+  if (value === "plan" || value === "roadmap" || value === "features") return "plan";
+  return value === "tickets" ? "tickets" : null;
+}
+
+/** Tab a project opens on: live handles incoming tickets, everything else is planned. */
 export function defaultTab(phase: ProjectPhase): ProjectTab {
-  if (phase === "building") return "roadmap";
-  return phase === "live" ? "tickets" : "features";
+  return phase === "live" ? "tickets" : "plan";
+}
+
+// ---------------------------------------------------------------------------
+// The plan outline: milestone → feature → ticket
+// ---------------------------------------------------------------------------
+
+export type PlanFeatureRow = {
+  feature: Feature;
+  /** Not cancelled, in board order. */
+  tickets: Ticket[];
+  progress: { done: number; total: number };
+  /** Must feature in an open milestone with no live tickets: scope nobody has broken down. */
+  unbroken: boolean;
+};
+
+export type PlanSections = {
+  /** Open milestones in roadmap order. Features must first, then by position. */
+  milestones: {
+    milestone: Milestone;
+    progress: MilestoneProgress;
+    features: PlanFeatureRow[];
+    /** Tickets tied to the milestone without a feature. */
+    looseTickets: Ticket[];
+  }[];
+  /** No milestone, and past the idea stage. */
+  later: PlanFeatureRow[];
+  /** No milestone, still an idea. */
+  ideas: PlanFeatureRow[];
+  /** History: shipped milestones newest first, and shipped features with no milestone. */
+  shipped: { milestones: Milestone[]; features: Feature[] };
+};
+
+function byScopeThenPosition(a: Feature, b: Feature): number {
+  if (a.scope !== b.scope) return a.scope === "must" ? -1 : 1;
+  return a.position - b.position;
+}
+
+/** Everything the plan outline shows, grouped the way it shows it. */
+export function planSections(milestones: Milestone[], features: Feature[], tickets: Ticket[]): PlanSections {
+  const live = tickets.filter((ticket) => ticket.status !== "cancelled");
+
+  function row(feature: Feature, unbrokenMust: Set<string>): PlanFeatureRow {
+    const own = live.filter((ticket) => ticket.feature_id === feature.id).sort(byPosition);
+    return {
+      feature,
+      tickets: own,
+      progress: { done: own.filter((ticket) => ticket.status === "done").length, total: own.length },
+      unbroken: unbrokenMust.has(feature.id),
+    };
+  }
+
+  const none = new Set<string>();
+  const loose = features.filter((feature) => feature.milestone_id === null).sort(byScopeThenPosition);
+
+  return {
+    milestones: openMilestones(milestones).map((milestone) => {
+      const progress = milestoneProgress(milestone, features, tickets);
+      const unbroken = new Set(progress.unbrokenMust.map((feature) => feature.id));
+      return {
+        milestone,
+        progress,
+        features: features
+          .filter((feature) => feature.milestone_id === milestone.id)
+          .sort(byScopeThenPosition)
+          .map((feature) => row(feature, unbroken)),
+        looseTickets: live
+          .filter((ticket) => ticket.feature_id === null && ticket.milestone_id === milestone.id)
+          .sort(byPosition),
+      };
+    }),
+    later: loose
+      .filter((feature) => feature.stage !== "idea" && feature.stage !== "shipped")
+      .map((feature) => row(feature, none)),
+    ideas: loose.filter((feature) => feature.stage === "idea").map((feature) => row(feature, none)),
+    shipped: {
+      milestones: shippedMilestones(milestones),
+      features: loose.filter((feature) => feature.stage === "shipped"),
+    },
+  };
+}
+
+export type PlanDropTarget = { kind: "milestone"; id: string } | { kind: "later" } | { kind: "ideas" };
+
+/** Shipped features are history: their milestone is changed from the feature panel, not by dragging. */
+export function canDragFeature(feature: Pick<Feature, "stage">): boolean {
+  return feature.stage !== "shipped";
+}
+
+/**
+ * What dropping a feature on a plan section changes. `patch` is null when
+ * there is nothing to do. The database does the rest: assigning a milestone
+ * moves idea/shaped to planned, removing it moves planned back to shaped.
+ * `redirected` means the drop was on Ideat but the feature is being built,
+ * so it goes to Myöhemmin instead.
+ */
+export function featureDropPatch(
+  feature: Pick<Feature, "milestone_id" | "stage">,
+  target: PlanDropTarget,
+): { patch: Partial<Pick<Feature, "milestone_id" | "stage">> | null; redirected: boolean } {
+  if (target.kind === "milestone") {
+    return {
+      patch: feature.milestone_id === target.id ? null : { milestone_id: target.id },
+      redirected: false,
+    };
+  }
+  const toLater = target.kind === "later" || feature.stage === "building";
+  if (toLater) {
+    const redirected = target.kind === "ideas";
+    if (feature.milestone_id !== null) return { patch: { milestone_id: null }, redirected };
+    return { patch: feature.stage === "idea" ? { stage: "shaped" } : null, redirected };
+  }
+  if (feature.milestone_id === null && feature.stage === "idea") return { patch: null, redirected: false };
+  return { patch: { milestone_id: null, stage: "idea" }, redirected: false };
+}
+
+export type NowSummary = {
+  /** The next open milestone. */
+  milestone: Milestone | null;
+  progress: MilestoneProgress | null;
+  inProgress: number;
+  triage: number;
+};
+
+/** The project's state in one line: the next milestone and the work in flight. */
+export function nowSummary(milestones: Milestone[], features: Feature[], tickets: Ticket[]): NowSummary {
+  const milestone = nextMilestone(milestones);
+  return {
+    milestone,
+    progress: milestone ? milestoneProgress(milestone, features, tickets) : null,
+    inProgress: tickets.filter((ticket) => ticket.status === "in_progress").length,
+    triage: tickets.filter((ticket) => ticket.status === "triage").length,
+  };
+}
+
+/** A remembered open/closed toggle for `id`, or `fallback` when there is none. */
+export function isExpanded(
+  saved: Record<string, boolean> | null | undefined,
+  id: string,
+  fallback: boolean,
+): boolean {
+  return saved && typeof saved[id] === "boolean" ? saved[id] : fallback;
+}
+
+// ---------------------------------------------------------------------------
+// Areas, checklists, plain-text descriptions
+// ---------------------------------------------------------------------------
+
+export function tagsOfKind(tags: Tag[], kind: TagKind): Tag[] {
+  return tags.filter((tag) => tag.kind === kind);
+}
+
+/** The areas a feature touches: those of its live tickets, each once, in `tags` order. */
+export function featureAreaIds(featureId: string, tickets: Ticket[], tags: Tag[]): string[] {
+  const used = new Set<string>();
+  for (const ticket of tickets) {
+    if (ticket.feature_id !== featureId || ticket.status === "cancelled") continue;
+    for (const id of ticket.tag_ids) used.add(id);
+  }
+  return tagsOfKind(tags, "area")
+    .filter((tag) => used.has(tag.id))
+    .map((tag) => tag.id);
+}
+
+/** Checked todos out of all; null for an empty list, so callers show nothing. */
+export function checklistProgress(items: ChecklistItem[]): { done: number; total: number } | null {
+  if (items.length === 0) return null;
+  return { done: items.filter((item) => item.done).length, total: items.length };
+}
+
+/** Plain text as a Tiptap document, one paragraph per non-empty line. */
+export function textToDoc(text: string): RichText {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return { type: "doc", content: [{ type: "paragraph" }] };
+  return {
+    type: "doc",
+    content: lines.map((line) => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
+  };
 }
 
 export type TicketFilters = {

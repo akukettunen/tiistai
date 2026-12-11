@@ -3,6 +3,7 @@ import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { todayIso } from "@/lib/planning";
 import {
   defaultTab,
+  parseTab,
   fetchAllRows,
   normalizeProjectKey,
   type Feature,
@@ -76,8 +77,7 @@ export default async function ProjectPage({
   const tickets: Ticket[] = ticketRows.map((row) => ({ ...row, tag_ids: tagIds.get(row.id) ?? [] }));
 
   const tabParam = typeof query.tab === "string" ? query.tab : "";
-  const initialTab: ProjectTab =
-    tabParam === "roadmap" || tabParam === "features" || tabParam === "tickets" ? tabParam : defaultTab(project.phase);
+  const initialTab: ProjectTab = parseTab(tabParam) ?? defaultTab(project.phase);
 
   return (
     <ProjectWorkspace
