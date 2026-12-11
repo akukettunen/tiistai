@@ -30,6 +30,8 @@ export type Project = {
   name: string;
   key: string;
   color: string;
+  /** Small PNG or WebP data URL (see isValidLogo), or null for the colour dot. */
+  logo: string | null;
   description: string;
   repo_url: string;
   phase: ProjectPhase;
@@ -164,6 +166,29 @@ export function parseTicketKey(value: string): { key: string; number: number } |
   const match = /^([A-Za-z]{2,5})-([1-9]\d*)$/.exec(value.trim());
   if (!match) return null;
   return { key: match[1].toUpperCase(), number: Number(match[2]) };
+}
+
+// ---------------------------------------------------------------------------
+// Logos
+// ---------------------------------------------------------------------------
+
+/** Logos are resized to this many pixels square in the browser before saving. */
+export const LOGO_SIZE = 128;
+/** Upper bound on the stored data URL; matches the database check. */
+export const LOGO_MAX_CHARS = 200_000;
+
+/**
+ * A logo is a PNG or WebP data URL produced by the browser's canvas. Nothing
+ * else is stored, so an uploaded SVG or remote URL never reaches an <img>.
+ */
+export function isValidLogo(value: string): boolean {
+  return value.length <= LOGO_MAX_CHARS && /^data:image\/(png|webp);base64,/.test(value);
+}
+
+/** Source rectangle for a centred square crop of a width × height image. */
+export function cropSquare(width: number, height: number): { sx: number; sy: number; size: number } {
+  const size = Math.min(width, height);
+  return { sx: (width - size) / 2, sy: (height - size) / 2, size };
 }
 
 // ---------------------------------------------------------------------------

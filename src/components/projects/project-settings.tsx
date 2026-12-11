@@ -8,6 +8,7 @@ import {
   ColorPicker,
   Dialog,
   Field,
+  LogoPicker,
   dangerButton,
   ghostButton,
   inputClass,
@@ -20,6 +21,7 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [name, setName] = useState(project.name);
   const [color, setColor] = useState(project.color);
+  const [logo, setLogo] = useState(project.logo);
   const [phase, setPhase] = useState<ProjectPhase>(project.phase);
   const [description, setDescription] = useState(project.description);
   const [repoUrl, setRepoUrl] = useState(project.repo_url);
@@ -32,6 +34,7 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
     const ok = await updateProject({
       name: cleanName,
       color,
+      logo,
       phase,
       description,
       repo_url: repoUrl.trim(),
@@ -96,6 +99,7 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
           <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Väri</span>
           <ColorPicker value={color} onChange={setColor} />
         </div>
+        <LogoPicker value={logo} color={color} onChange={setLogo} />
         {error && (
           <p role="alert" className="text-sm text-[#c62f3a]">
             {error}

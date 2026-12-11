@@ -37,6 +37,7 @@ import { FeaturesTab } from "./features-tab";
 import { ProjectSettings } from "./project-settings";
 import { TicketPanel } from "./ticket-panel";
 import { TicketsTab } from "./tickets-tab";
+import { ProjectLogo } from "./ui";
 
 export type TicketView = "board" | "list";
 export type ToastAction = { label: string; run: () => void };
@@ -460,7 +461,7 @@ export function ProjectWorkspace({
 
         <div className="shrink-0 border-b border-[#e5e5ec] bg-white px-4 md:px-7">
           <div className="flex flex-wrap items-center gap-2.5 pt-4">
-            <span className="size-3 rounded-full" style={{ backgroundColor: project.color }} />
+            <ProjectLogo project={project} size={28} />
             <h1 className="text-xl font-semibold">{project.name}</h1>
             <span className="rounded bg-[#f2f2f7] px-1.5 py-px font-mono text-[11px] font-semibold text-[#6e6c7d]">
               {project.key}

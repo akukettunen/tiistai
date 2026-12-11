@@ -6,7 +6,10 @@ import {
   featureProgress,
   fetchAllRows,
   filterTickets,
+  LOGO_MAX_CHARS,
+  cropSquare,
   isRecentlyDone,
+  isValidLogo,
   mergeSaved,
   mirrorsBuilding,
   restoreRow,
@@ -306,5 +309,44 @@ describe("restoreRow", () => {
   it("does not duplicate a row that is already there", () => {
     const row = ticket();
     expect(restoreRow([row], row)).toEqual([row]);
+  });
+});
+
+describe("isValidLogo", () => {
+  it("accepts small PNG and WebP data URLs", () => {
+    expect(isValidLogo("data:image/png;base64,AAAA")).toBe(true);
+    expect(isValidLogo("data:image/webp;base64,AAAA")).toBe(true);
+  });
+
+  it("rejects other formats, plain URLs and empty strings", () => {
+    for (const bad of [
+      "",
+      "https://example.com/logo.png",
+      "data:image/svg+xml;base64,AAAA",
+      "data:text/html;base64,AAAA",
+      "data:image/png,AAAA",
+    ]) {
+      expect(isValidLogo(bad)).toBe(false);
+    }
+  });
+
+  it("rejects values over the size cap", () => {
+    const prefix = "data:image/png;base64,";
+    expect(isValidLogo(prefix + "A".repeat(LOGO_MAX_CHARS - prefix.length))).toBe(true);
+    expect(isValidLogo(prefix + "A".repeat(LOGO_MAX_CHARS - prefix.length + 1))).toBe(false);
+  });
+});
+
+describe("cropSquare", () => {
+  it("centre-crops a wide image", () => {
+    expect(cropSquare(400, 200)).toEqual({ sx: 100, sy: 0, size: 200 });
+  });
+
+  it("centre-crops a tall image", () => {
+    expect(cropSquare(100, 300)).toEqual({ sx: 0, sy: 100, size: 100 });
+  });
+
+  it("keeps a square image whole", () => {
+    expect(cropSquare(64, 64)).toEqual({ sx: 0, sy: 0, size: 64 });
   });
 });

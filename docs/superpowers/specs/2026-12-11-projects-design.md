@@ -101,6 +101,14 @@ One product/app.
   "Deploy", "Changelog").
 - `next_ticket_number`: counter for ticket keys.
 
+**Logo** (added 2026-12-11, after the core was built). A project can have a
+logo, shown as a rounded square in the overview and project header in place of
+the colour dot. It is picked from a file in the create dialog or settings,
+centre-cropped and resized to 128 px square in the browser, and stored as a PNG
+data URL in `projects.logo`. Chosen over a Storage bucket (too much machinery
+for a few icons) and over a pasted URL (breaks when the image moves). The
+database accepts only small PNG/WebP data URLs.
+
 ### Milestone
 
 A release or checkpoint. Belongs to a project.

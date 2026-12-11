@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { LOGO_SIZE, cropSquare, isValidLogo } from "@/lib/projects";
 
 export const inputClass =
   "h-9 w-full rounded-lg border border-[#e4e3eb] bg-white px-3 text-sm outline-none focus:border-[#6c63ff]";
@@ -279,5 +280,127 @@ export function AddInput({
         setValue("");
       }}
     />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Project logos
+// ---------------------------------------------------------------------------
+
+/**
+ * Reads an image file and returns it as a LOGO_SIZE px square PNG data URL,
+ * centre-cropped. Throws an Error with a Finnish message for anything that is
+ * not a readable image. Drawing through a canvas also flattens SVGs to pixels.
+ */
+export async function fileToLogo(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new Error("Valitse kuvatiedosto (PNG, JPG, SVG tai WebP).");
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("Kuvaa ei voitu lukea."));
+      element.src = url;
+    });
+    // An SVG without intrinsic size reports 0; treat it as already square.
+    const { sx, sy, size } = cropSquare(image.naturalWidth || LOGO_SIZE, image.naturalHeight || LOGO_SIZE);
+    const canvas = document.createElement("canvas");
+    canvas.width = LOGO_SIZE;
+    canvas.height = LOGO_SIZE;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Kuvaa ei voitu käsitellä.");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, sx, sy, size, size, 0, 0, LOGO_SIZE, LOGO_SIZE);
+    const logo = canvas.toDataURL("image/png");
+    if (!isValidLogo(logo)) throw new Error("Kuva on liian suuri.");
+    return logo;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** The project's logo as a rounded square, or its colour dot when it has none. */
+export function ProjectLogo({
+  project,
+  size = 24,
+}: {
+  project: { logo: string | null; color: string };
+  size?: number;
+}) {
+  if (project.logo && isValidLogo(project.logo)) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- a tiny inline data URL; next/image adds nothing
+      <img
+        src={project.logo}
+        alt=""
+        width={size}
+        height={size}
+        className="shrink-0 rounded-md border border-[#e5e5ec] bg-white object-cover"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+  return (
+    <span className="grid shrink-0 place-items-center" style={{ width: size, height: size }} aria-hidden>
+      <span className="size-3 rounded-full" style={{ backgroundColor: project.color }} />
+    </span>
+  );
+}
+
+/** Choose, preview and remove a project logo. */
+export function LogoPicker({
+  value,
+  color,
+  onChange,
+}: {
+  value: string | null;
+  color: string;
+  onChange: (logo: string | null) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    try {
+      onChange(await fileToLogo(file));
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Kuvaa ei voitu lukea.");
+    }
+  }
+
+  return (
+    <div>
+      <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Logo</span>
+      <div className="flex items-center gap-3">
+        <ProjectLogo project={{ logo: value, color }} size={40} />
+        <input
+          ref={input}
+          type="file"
+          accept="image/png,image/jpeg,image/svg+xml,image/webp"
+          className="sr-only"
+          aria-label="Logo-tiedosto"
+          onChange={(event) => {
+            void pick(event.target.files?.[0]);
+            // Allow picking the same file again after removing it.
+            event.target.value = "";
+          }}
+        />
+        <button type="button" className={ghostButton} onClick={() => input.current?.click()}>
+          {value ? "Vaihda" : "Valitse kuva"}
+        </button>
+        {value && (
+          <button type="button" className={dangerButton} onClick={() => onChange(null)}>
+            Poista logo
+          </button>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="mt-1 text-sm text-[#c62f3a]">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

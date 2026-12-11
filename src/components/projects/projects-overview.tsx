@@ -19,7 +19,9 @@ import {
   ColorPicker,
   Dialog,
   Field,
+  LogoPicker,
   PROJECT_COLORS,
+  ProjectLogo,
   dangerButton,
   ghostButton,
   inputClass,
@@ -108,10 +110,7 @@ export function ProjectsOverview({
                       href={`/projects/${project.key}`}
                       className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-[#fafafd]"
                     >
-                      <span
-                        className="size-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: project.color }}
-                      />
+                      <ProjectLogo project={project} size={24} />
                       <span className="font-semibold">{project.name}</span>
                       <span className="rounded bg-[#f2f2f7] px-1.5 py-px font-mono text-[11px] font-semibold text-[#6e6c7d]">
                         {project.key}
@@ -199,6 +198,7 @@ function CreateProjectDialog({
   const [keyInput, setKeyInput] = useState<string | null>(null);
   const [color, setColor] = useState(PROJECT_COLORS[0]);
   const [phase, setPhase] = useState<ProjectPhase>("idea");
+  const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -218,6 +218,7 @@ function CreateProjectDialog({
       name: cleanName,
       key: cleanKey,
       color,
+      logo,
       phase,
       position,
     });
@@ -266,6 +267,7 @@ function CreateProjectDialog({
           <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Väri</span>
           <ColorPicker value={color} onChange={setColor} />
         </div>
+        <LogoPicker value={logo} color={color} onChange={setLogo} />
         {error && (
           <p role="alert" className="text-sm text-[#c62f3a]">
             {error}

@@ -149,6 +149,18 @@ begin
   end;
   if not failed then raise exception 'app user should not be able to insert next_ticket_number'; end if;
   update public.projects set name = 'Renamed', archived_at = now() where id = p;
+  -- logo: the app user can set a small PNG/WebP data URL and nothing else
+  update public.projects set logo = 'data:image/png;base64,AAAA' where id = p;
+  foreach s in array array['https://example.com/a.png', 'data:image/svg+xml;base64,AAAA',
+                           'data:image/png;base64,' || repeat('A', 200000)] loop
+    failed := false;
+    begin
+      update public.projects set logo = s where id = p;
+    exception when check_violation then failed := true;
+    end;
+    if not failed then raise exception 'logo % should be rejected', left(s, 40); end if;
+  end loop;
+  update public.projects set logo = null where id = p;
   insert into public.tickets (owner_id, project_id, title) values (owner, p, 'as app user') returning number into n;
   if n <> 7 then raise exception 'app user ticket should get number 7, got %', n; end if;
   reset role;
