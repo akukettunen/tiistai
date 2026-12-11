@@ -6,6 +6,7 @@ import {
   featureAreaIds,
   featureDropPatch,
   featureOptionGroups,
+  titlesFromList,
   isEmptyDoc,
   isExpanded,
   liveTagIds,
@@ -384,6 +385,44 @@ describe("featureOptionGroups", () => {
 
   it("has no empty groups", () => {
     expect(featureOptionGroups([a], [m1, m2], null, null)).toHaveLength(1);
+  });
+});
+
+describe("titlesFromList", () => {
+  it("takes one title per non-empty line", () => {
+    expect(titlesFromList("Haku\n\n  Suodatus  \nVienti")).toEqual(["Haku", "Suodatus", "Vienti"]);
+  });
+
+  it("strips list markers and checkboxes", () => {
+    expect(titlesFromList("- Haku\n* Suodatus\n• Vienti\n1. Raportit\n2) Kartta\n- [ ] Ilmoitukset\n[x] Tuonti")).toEqual([
+      "Haku",
+      "Suodatus",
+      "Vienti",
+      "Raportit",
+      "Kartta",
+      "Ilmoitukset",
+      "Tuonti",
+    ]);
+  });
+
+  it("keeps a leading number that is part of the title", () => {
+    expect(titlesFromList("2026 kauden tilastot\n3D-kenttä")).toEqual(["2026 kauden tilastot", "3D-kenttä"]);
+  });
+
+  it("drops repeats within the list, whatever the case", () => {
+    expect(titlesFromList("Haku\nhaku\nHaku ")).toEqual(["Haku"]);
+  });
+
+  it("drops titles that already exist", () => {
+    expect(titlesFromList("Haku\nVienti", ["haku"])).toEqual(["Vienti"]);
+  });
+
+  it("cuts a title at 240 characters", () => {
+    expect(titlesFromList("a".repeat(300))[0]).toHaveLength(240);
+  });
+
+  it("gives nothing for empty text or bare markers", () => {
+    expect(titlesFromList("  \n-\n1.\n")).toEqual([]);
   });
 });
 

@@ -635,6 +635,28 @@ export function isEmptyDoc(doc: RichText): boolean {
   return !hasText(doc);
 }
 
+/**
+ * Titles from a pasted list, one per line: list markers and checkboxes are
+ * stripped, repeats and titles that already exist (in any case) are dropped.
+ */
+export function titlesFromList(text: string, existing: string[] = []): string[] {
+  const seen = new Set(existing.map((title) => title.trim().toLowerCase()));
+  const titles: string[] = [];
+  for (const line of text.split("\n")) {
+    const title = line
+      .trim()
+      .replace(/^(?:[-*•–]|\d+[.)])(?:\s+|$)/, "")
+      .replace(/^\[[ xX]?\]\s*/, "")
+      .trim()
+      .slice(0, 240);
+    const key = title.toLowerCase();
+    if (!title || seen.has(key)) continue;
+    seen.add(key);
+    titles.push(title);
+  }
+  return titles;
+}
+
 /** Plain text as a Tiptap document, one paragraph per non-empty line. */
 export function textToDoc(text: string): RichText {
   const lines = text

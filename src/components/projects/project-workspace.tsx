@@ -67,6 +67,11 @@ export type ProjectContextValue = {
     title: string,
     options?: { milestone_id?: string | null; stage?: "idea" | "shaped"; area_ids?: string[] },
   ): Promise<Feature | null>;
+  /** Several features at once, in the given order. Returns how many were created, or null on failure. */
+  createFeatures(
+    titles: string[],
+    options?: { milestone_id?: string | null; stage?: "idea" | "shaped"; area_ids?: string[] },
+  ): Promise<number | null>;
   updateFeature(id: string, patch: Partial<Feature>): Promise<void>;
   deleteFeature(id: string): Promise<void>;
   createTicket(input: {
@@ -329,6 +334,39 @@ export function ProjectWorkspace({
       }
       setFeatures((list) => [...list, data]);
       return data;
+    }
+
+    async function createFeatures(
+      titles: string[],
+      options: { milestone_id?: string | null; stage?: "idea" | "shaped"; area_ids?: string[] } = {},
+    ) {
+      const clean = titles.map((title) => title.trim()).filter(Boolean);
+      if (clean.length === 0) return 0;
+      const { project, features } = state.current;
+      const first = nextPosition(features);
+      // One insert, so the list is created whole or not at all.
+      const { data, error } = await supabase
+        .from("project_features")
+        .insert(
+          clean.map((title, index) => ({
+            owner_id: userId,
+            project_id: project.id,
+            title,
+            position: first + index,
+            ...(options.milestone_id ? { milestone_id: options.milestone_id } : {}),
+            ...(options.stage ? { stage: options.stage } : {}),
+            ...(options.area_ids?.length ? { area_ids: options.area_ids } : {}),
+          })),
+        )
+        .select()
+        .returns<Feature[]>();
+      if (error || !data) {
+        notify(error?.message ?? "Featureiden luonti epäonnistui.");
+        return null;
+      }
+      const created = [...data].sort((a, b) => a.position - b.position);
+      setFeatures((list) => [...list, ...created]);
+      return created.length;
     }
 
     async function updateFeature(id: string, patch: Partial<Feature>) {
@@ -710,6 +748,7 @@ export function ProjectWorkspace({
       unshipMilestone,
       updateProject,
       createFeature,
+      createFeatures,
       updateFeature,
       deleteFeature,
       createTicket,

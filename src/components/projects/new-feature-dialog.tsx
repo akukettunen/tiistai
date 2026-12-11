@@ -2,7 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { GUIDE } from "@/lib/project-guide";
-import { liveTagIds } from "@/lib/projects";
+import { liveTagIds, titlesFromList } from "@/lib/projects";
 import { useProject } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
 import { Dialog, Field, ghostButton, inputClass, primaryButton } from "./ui";
@@ -15,8 +15,11 @@ export type NewFeaturePreset = { milestone_id: string } | { stage: "shaped" } | 
  * thing is and what a good one looks like beside the field.
  */
 export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset; onClose: () => void }) {
-  const { milestones, tags, createFeature } = useProject();
+  const { milestones, features, tags, createFeature, createFeatures, notify } = useProject();
   const [title, setTitle] = useState("");
+  // "Monta": a pasted list, one title per line.
+  const [many, setMany] = useState(false);
+  const [list, setList] = useState("");
   // Kept across "Luo ja uusi": features made in a row usually touch the same area.
   const [areaIds, setAreaIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -27,7 +30,28 @@ export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset
   const milestone = "milestone_id" in preset ? milestones.find((m) => m.id === preset.milestone_id) : null;
   const context = milestone ? `Milestone: ${milestone.name}` : idea ? "Osio: Ideat" : "Osio: Myöhemmin";
 
+  const lineCount = list.split("\n").filter((line) => line.trim()).length;
+  const titles = many
+    ? titlesFromList(
+        list,
+        features.map((f) => f.title),
+      )
+    : [];
+  const ready = many ? titles.length > 0 : Boolean(title.trim());
+
+  async function submitMany() {
+    if (saving || titles.length === 0) return;
+    setSaving(true);
+    const count = await createFeatures(titles, { ...preset, area_ids: liveTagIds(areaIds, tags, "area") });
+    setSaving(false);
+    // A failed create has already shown its error; keep what was pasted.
+    if (count === null) return;
+    notify(`Luotu ${count} ${idea ? (count === 1 ? "idea" : "ideaa") : count === 1 ? "feature" : "featurea"}.`);
+    onClose();
+  }
+
   async function submit(another: boolean) {
+    if (many) return submitMany();
     // The buttons are disabled while saving; this also stops a second Enter.
     if (saving || !title.trim()) return;
     setSaving(true);
@@ -50,18 +74,64 @@ export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset
     <Dialog title={idea ? "Uusi idea" : "Uusi feature"} onClose={onClose} wide>
       <form onSubmit={onSubmit} className="grid gap-5 md:grid-cols-[1fr_15rem]">
         <div className="space-y-3.5">
-          <p className="text-xs font-semibold text-[#8b8998]">{context}</p>
-          <Field label="Otsikko">
-            <input
-              ref={titleInput}
-              className={inputClass}
-              value={title}
-              maxLength={240}
-              autoFocus
-              placeholder={idea ? "Tikettien jakaminen linkillä" : "Tagisuodatin tikettilistaan"}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </Field>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[#8b8998]">{context}</p>
+            <div className="inline-grid grid-cols-2 gap-1 rounded-lg bg-[#ebebf2] p-0.5" role="group" aria-label="Määrä">
+              {[
+                { id: false, label: "Yksi" },
+                { id: true, label: "Monta" },
+              ].map((entry) => (
+                <button
+                  key={entry.label}
+                  type="button"
+                  aria-pressed={many === entry.id}
+                  onClick={() => setMany(entry.id)}
+                  className={`h-7 rounded-md px-3 text-xs font-semibold ${
+                    many === entry.id ? "bg-white text-[#29283a] shadow-sm" : "text-[#6e6c7d] hover:text-[#29283a]"
+                  }`}
+                >
+                  {entry.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {many ? (
+            <div>
+              <Field label="Lista">
+                <textarea
+                  className={`${inputClass} h-48 resize-y py-2 leading-5`}
+                  value={list}
+                  autoFocus
+                  placeholder={"Yksi otsikko riville\nVoit liittää listan suoraan muistiosta"}
+                  onChange={(event) => setList(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      void submitMany();
+                    }
+                  }}
+                />
+              </Field>
+              <p className="mt-1 text-xs text-[#8b8998]" role="status">
+                {lineCount === 0
+                  ? "Luettelomerkit ja numerot rivin alusta poistetaan."
+                  : `${titles.length} uutta` +
+                    (lineCount > titles.length ? `, ${lineCount - titles.length} ohitetaan (on jo tai toistuu)` : "")}
+              </p>
+            </div>
+          ) : (
+            <Field label="Otsikko">
+              <input
+                ref={titleInput}
+                className={inputClass}
+                value={title}
+                maxLength={240}
+                autoFocus
+                placeholder={idea ? "Tikettien jakaminen linkillä" : "Tagisuodatin tikettilistaan"}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </Field>
+          )}
           <div>
             <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Alue</span>
             <div className="rounded-lg border border-[#e4e3eb]">
@@ -72,16 +142,18 @@ export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset
             <button type="button" className={ghostButton} onClick={onClose}>
               Peruuta
             </button>
-            <button
-              type="button"
-              className={ghostButton}
-              disabled={!title.trim() || saving}
-              onClick={() => void submit(true)}
-            >
-              Luo ja uusi
-            </button>
-            <button type="submit" className={primaryButton} disabled={!title.trim() || saving}>
-              Luo
+            {!many && (
+              <button
+                type="button"
+                className={ghostButton}
+                disabled={!ready || saving}
+                onClick={() => void submit(true)}
+              >
+                Luo ja uusi
+              </button>
+            )}
+            <button type="submit" className={primaryButton} disabled={!ready || saving}>
+              {many && titles.length > 0 ? `Luo ${titles.length}` : "Luo"}
             </button>
           </div>
         </div>
