@@ -28,6 +28,15 @@ export type FrontTicket = {
 export const FRONT_TICKET_FIELDS =
   "id, project_id, number, title, status, type, priority, planned_week, planned_day, position, checklist, project:projects!inner(key, name, color)";
 
+/**
+ * PostgREST `or` filter for loading planned tickets up to the week of `monday`:
+ * that week's tickets, and older ones only while unfinished. Without it every
+ * ticket ever planned would be loaded. `monday` must be a YYYY-MM-DD date.
+ */
+export function plannedTicketFilter(monday: string): string {
+  return `planned_week.eq.${monday},status.neq.done`;
+}
+
 export type TicketColumn = "week" | "today";
 type Planned = Pick<FrontTicket, "status" | "planned_week" | "planned_day">;
 

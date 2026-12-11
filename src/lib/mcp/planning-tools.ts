@@ -15,6 +15,7 @@ import {
 import {
   FRONT_TICKET_FIELDS,
   isTicketDone,
+  plannedTicketFilter,
   ticketBadge,
   ticketColumn,
   ticketCountsTowardWeek,
@@ -58,20 +59,22 @@ async function reorder(table: string, ownerId: string, rows: { id: string }[], i
  * `monday` or earlier, in projects that are neither on hold nor archived.
  */
 async function plannedTickets(ownerId: string, monday: string): Promise<FrontTicket[]> {
-  const { data, error } = await db()
-    .from("tickets")
-    .select(FRONT_TICKET_FIELDS)
-    .eq("owner_id", ownerId)
-    .not("planned_week", "is", null)
-    .lte("planned_week", monday)
-    .neq("status", "cancelled")
-    .neq("project.phase", "on_hold")
-    .is("project.archived_at", null)
-    .order("planned_day", { ascending: true, nullsFirst: false })
-    .order("position")
-    .range(0, 999);
-  throwDb(error);
-  return (data ?? []) as unknown as FrontTicket[];
+  return fetchAll<FrontTicket>(
+    (from, to) =>
+      db()
+        .from("tickets")
+        .select(FRONT_TICKET_FIELDS)
+        .eq("owner_id", ownerId)
+        .not("planned_week", "is", null)
+        .lte("planned_week", monday)
+        .neq("status", "cancelled")
+        .or(plannedTicketFilter(monday))
+        .neq("project.phase", "on_hold")
+        .is("project.archived_at", null)
+        .order("planned_day", { ascending: true, nullsFirst: false })
+        .order("id")
+        .range(from, to) as never,
+  );
 }
 
 function describePlannedTicket(ticket: FrontTicket) {
@@ -245,6 +248,7 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
       }
       if (ticket !== undefined) {
         const row = await resolveTicket(ownerId, ticket);
+        plan = planValues({ planned_day, planned_week }, row.planned_day);
         const { data, error } = await db()
           .from("tickets")
           .update(plan)

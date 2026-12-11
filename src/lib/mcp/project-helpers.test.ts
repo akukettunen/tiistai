@@ -126,3 +126,15 @@ describe("planValues", () => {
     expect(() => planValues({})).toThrow("Give planned_day and/or planned_week.");
   });
 });
+
+describe("planValues with the row's current day", () => {
+  it("clears a day that lies outside the newly planned week", () => {
+    expect(planValues({ planned_week: "2026-12-14" }, "2026-12-09")).toEqual({ planned_week: "2026-12-14", planned_day: null });
+  });
+
+  it("keeps a day inside the planned week, and ignores the current day when a day is given", () => {
+    expect(planValues({ planned_week: "2026-12-08" }, "2026-12-09")).toEqual({ planned_week: "2026-12-07" });
+    expect(planValues({ planned_day: "2026-12-15" }, "2026-12-09")).toEqual({ planned_day: "2026-12-15", planned_week: "2026-12-14" });
+    expect(planValues({ planned_week: null }, "2026-12-09")).toEqual({ planned_week: null });
+  });
+});

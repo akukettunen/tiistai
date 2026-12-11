@@ -622,6 +622,9 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       if (moveTo) {
         if (moveTo === milestone_id) return fail("Unfinished work cannot move to the milestone being shipped.");
         await inProject(ownerId, "milestones", moveTo, milestone.project_id);
+        // Checked before anything is written, so a refused ship leaves the other fields untouched.
+        const target = await owned<Milestone>(ownerId, "milestones", moveTo);
+        if (target.shipped_at) return fail("move_unfinished_to is a shipped milestone; it takes nothing new.");
       }
 
       const values: Record<string, unknown> = {};
@@ -642,7 +645,10 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       if (ship) {
         // Both ids were checked as the owner's above; the function itself runs without RLS here.
         const { error } = await db().rpc("ship_milestone", { p_milestone: milestone_id, p_move_to: moveTo });
-        throwDb(error);
+        if (error) {
+          const saved = Object.keys(values).length ? " The other fields in this call were saved." : "";
+          return fail(`Ship failed: ${error.message}.${saved}`);
+        }
       }
       return ok(await describeMilestoneById(ownerId, milestone_id));
     },
@@ -678,7 +684,19 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
     async (input) => {
       const ctx = await loadProjectContext(ownerId);
       const project = input.project ? await resolveProject(ownerId, input.project) : null;
-      let q = db().from("tickets").select("*", { count: "exact" }).eq("owner_id", ownerId);
+      // A tag filter joins ticket_tags in the database, so no id list travels in the request.
+      const wantedTag = input.tag?.trim().toLowerCase();
+      const tagIds = wantedTag
+        ? [...ctx.tags.values()]
+            .filter((t) => t.name.trim().toLowerCase() === wantedTag && (!project || t.project_id === project.id))
+            .map((t) => t.id)
+        : [];
+      if (wantedTag && !tagIds.length) return ok({ total: 0, tickets: [] });
+      let q = db()
+        .from("tickets")
+        .select(wantedTag ? "*, ticket_tags!inner(tag_id)" : "*", { count: "exact" })
+        .eq("owner_id", ownerId);
+      if (wantedTag) q = q.in("ticket_tags.tag_id", tagIds);
       if (project) q = q.eq("project_id", project.id);
       if (input.status) q = q.in("status", Array.isArray(input.status) ? input.status : [input.status]);
       if (input.type) q = q.eq("type", input.type);
@@ -693,18 +711,6 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
           ? q.or(`milestone_id.eq.${input.milestone_id},feature_id.in.(${featureIds.join(",")})`)
           : q.eq("milestone_id", input.milestone_id);
       }
-      if (input.tag) {
-        const wanted = input.tag.trim().toLowerCase();
-        const tagIds = [...ctx.tags.values()]
-          .filter((t) => t.name.trim().toLowerCase() === wanted && (!project || t.project_id === project.id))
-          .map((t) => t.id);
-        if (!tagIds.length) return ok({ total: 0, tickets: [] });
-        const { data, error } = await db().from("ticket_tags").select("ticket_id").eq("owner_id", ownerId).in("tag_id", tagIds);
-        throwDb(error);
-        const ticketIds = [...new Set(((data ?? []) as { ticket_id: string }[]).map((row) => row.ticket_id))];
-        if (!ticketIds.length) return ok({ total: 0, tickets: [] });
-        q = q.in("id", ticketIds);
-      }
       const text = input.query.trim();
       const asKey = text ? parseTicketKey(text) : null;
       if (asKey) {
@@ -716,7 +722,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       }
       const { data, error, count } = await q.order("updated_at", { ascending: false }).limit(input.limit);
       throwDb(error);
-      const rows = (data ?? []) as TicketRow[];
+      const rows = (data ?? []) as unknown as TicketRow[];
       const tags = await loadTicketTags(
         ownerId,
         rows.map((row) => row.id),
@@ -877,7 +883,10 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       if (patch.branch !== undefined) values.branch = patch.branch.trim();
       if (patch.pr_url !== undefined) values.pr_url = patch.pr_url.trim();
       if (patch.planned_day !== undefined || patch.planned_week !== undefined) {
-        Object.assign(values, planValues({ planned_day: patch.planned_day, planned_week: patch.planned_week }));
+        Object.assign(
+          values,
+          planValues({ planned_day: patch.planned_day, planned_week: patch.planned_week }, ticket.planned_day),
+        );
       }
       if (!Object.keys(values).length && tags === undefined) return fail("No fields to update.");
       // Resolve tags before writing anything, so a bad tag name changes nothing.

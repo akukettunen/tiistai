@@ -95,11 +95,16 @@ export function applyChecklistTicks(checklist: ChecklistItem[], ticks: Checklist
   return next;
 }
 
-/** Column values for planning an item or a ticket. planned_day also sets its week. */
-export function planValues(input: {
-  planned_day?: string | null;
-  planned_week?: string | null;
-}): Record<string, string | null> {
+/**
+ * Column values for planning an item or a ticket. planned_day also sets its
+ * week. The database derives the week from the day, so planning a week alone
+ * would be undone by a day the row already has in another week: with
+ * `currentDay` given, such a day is cleared.
+ */
+export function planValues(
+  input: { planned_day?: string | null; planned_week?: string | null },
+  currentDay: string | null = null,
+): Record<string, string | null> {
   const { planned_day, planned_week } = input;
   if (planned_day === undefined && planned_week === undefined) throw new Error("Give planned_day and/or planned_week.");
   if (planned_day && planned_week && weekStart(planned_day) !== weekStart(planned_week)) {
@@ -110,5 +115,8 @@ export function planValues(input: {
   if (planned_day !== undefined) values.planned_day = planned_day;
   if (planned_day) values.planned_week = weekStart(planned_day);
   else if (planned_week !== undefined) values.planned_week = planned_week ? weekStart(planned_week) : null;
+  if (planned_day === undefined && planned_week && currentDay && weekStart(currentDay) !== weekStart(planned_week)) {
+    values.planned_day = null;
+  }
   return values;
 }
