@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { AppTopBar } from "@/components/app-top-bar";
+import { GUIDE } from "@/lib/project-guide";
+import { DEFAULT_AREAS, PHASE_TONE, TONES, milestoneDateTone } from "@/lib/project-colors";
 import {
   PHASES,
   countdown,
@@ -18,13 +20,17 @@ import {
   type ProjectPhase,
 } from "@/lib/projects";
 import { createClient } from "@/lib/supabase/client";
+import { GuideButton, GuideCard, useGuide } from "./guide-card";
 import {
   ColorPicker,
   Dialog,
   Field,
+  Hint,
   LogoPicker,
   PROJECT_COLORS,
+  ProgressBar,
   ProjectLogo,
+  ToneChip,
   dangerButton,
   ghostButton,
   inputClass,
@@ -62,6 +68,7 @@ export function ProjectsOverview({
   const [creating, setCreating] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [error, setError] = useState<string | null>(loadError);
+  const guide = useGuide("overview");
 
   const active = projects.filter((p) => !p.archived_at);
   const archived = projects.filter((p) => p.archived_at);
@@ -91,10 +98,19 @@ export function ProjectsOverview({
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-7 md:px-7">
         <header className="mb-5 flex items-center gap-3">
           <h1 className="text-2xl font-semibold">Projektit</h1>
-          <button className={`${primaryButton} ml-auto`} onClick={() => setCreating(true)}>
+          <span className="ml-auto">
+            <GuideButton open={guide.open} onToggle={guide.toggle} />
+          </span>
+          <button className={primaryButton} onClick={() => setCreating(true)}>
             <Plus size={16} /> Uusi projekti
           </button>
         </header>
+
+        {guide.open && (
+          <div className="mb-5">
+            <GuideCard page="overview" onClose={guide.toggle} />
+          </div>
+        )}
 
         {error && (
           <p role="alert" className="mb-4 rounded-lg bg-[#fdecee] px-3 py-2 text-sm text-[#c62f3a]">
@@ -115,8 +131,8 @@ export function ProjectsOverview({
           if (rows.length === 0) return null;
           return (
             <section key={phase.id} className="mb-6">
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#8b8998]">
-                {phase.label}
+              <h2 className="mb-2">
+                <ToneChip tone={PHASE_TONE[phase.id]}>{phase.label}</ToneChip>
               </h2>
               <ul className="overflow-hidden rounded-2xl border border-[#e5e5ec] bg-white">
                 {rows.map((project) => (
@@ -204,26 +220,41 @@ function MilestoneLine({
   const when = info.target_date
     ? [shortDateFi(info.target_date), countdownLabel(left)].filter(Boolean).join(" · ")
     : null;
+  const dateTone = milestoneDateTone(left);
   return (
     <span className="flex flex-wrap items-center gap-x-2 text-xs text-[#6e6c7d]">
       <span className="font-semibold text-[#4a4858]">{info.name}</span>
-      {when && <span className={left.kind === "overdue" ? "font-semibold text-[#c62f3a]" : ""}>{when}</span>}
-      <span className="tabular-nums">
+      {when && (
+        <span className={dateTone ? "font-semibold" : ""} style={dateTone ? { color: TONES[dateTone].text } : undefined}>
+          {when}
+        </span>
+      )}
+      <span className="flex items-center gap-1.5 tabular-nums">
         Must {info.must.done}/{info.must.total}
+        {info.must.total > 0 && (
+          <ProgressBar done={info.must.done} total={info.must.total} label="Must-tikettien eteneminen" />
+        )}
       </span>
-      {info.unbroken > 0 && <span className="text-[#b45309]">{info.unbroken} ilman tikettejä</span>}
+      {info.unbroken > 0 && <span style={{ color: TONES.amber.text }}>{info.unbroken} ilman tikettejä</span>}
     </span>
   );
 }
 
 function CountsLine({ counts }: { counts: ProjectCounts | undefined }) {
-  const parts = [
-    counts?.features ? `${counts.features} featurea` : null,
-    counts?.openBugs ? `${counts.openBugs} bugia` : null,
-    counts?.triage ? `${counts.triage} triagessa` : null,
-  ].filter(Boolean);
   return (
-    <span className="ml-auto text-xs text-[#6e6c7d]">{parts.join(" · ")}</span>
+    <span className="ml-auto flex flex-wrap items-center gap-x-2 text-xs text-[#6e6c7d]">
+      {counts?.features ? <span>{counts.features} featurea</span> : null}
+      {counts?.openBugs ? (
+        <span className="font-semibold" style={{ color: TONES.red.text }}>
+          {counts.openBugs} bugia
+        </span>
+      ) : null}
+      {counts?.triage ? (
+        <span className="font-semibold" style={{ color: TONES.amber.text }}>
+          {counts.triage} triagessa
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -246,6 +277,8 @@ function CreateProjectDialog({
   const [logo, setLogo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Set when the project was created but a follow-up step failed: the form turns into a link to it.
+  const [createdKey, setCreatedKey] = useState<string | null>(null);
 
   const key = keyInput ?? suggestProjectKey(name);
 
@@ -258,18 +291,40 @@ function CreateProjectDialog({
 
     setSaving(true);
     setError(null);
-    const { error: dbError } = await supabase.from("projects").insert({
-      owner_id: userId,
-      name: cleanName,
-      key: cleanKey,
-      color,
-      logo,
-      phase,
-      position,
-    });
-    if (dbError) {
+    const { data: created, error: dbError } = await supabase
+      .from("projects")
+      .insert({
+        owner_id: userId,
+        name: cleanName,
+        key: cleanKey,
+        color,
+        logo,
+        phase,
+        position,
+      })
+      .select("id")
+      .single();
+    if (dbError || !created) {
       setSaving(false);
-      return setError(dbError.code === "23505" ? "Avain on jo käytössä." : dbError.message);
+      return setError(dbError?.code === "23505" ? "Avain on jo käytössä." : (dbError?.message ?? "Luonti epäonnistui."));
+    }
+    // A new project starts with the usual areas, so the first ticket can already say what it touches.
+    const { error: areaError } = await supabase.from("project_tags").insert(
+      DEFAULT_AREAS.map((area) => ({
+        owner_id: userId,
+        project_id: created.id,
+        name: area.name,
+        color: area.color,
+        kind: "area",
+      })),
+    );
+    if (areaError) {
+      // The project exists; say what is missing and let the user go on from there.
+      setSaving(false);
+      setCreatedKey(cleanKey);
+      return setError(
+        `Projekti luotiin, mutta oletusalueiden lisäys epäonnistui (${areaError.message}). Lisää ne projektin asetuksista.`,
+      );
     }
     router.push(`/projects/${cleanKey}`);
   }
@@ -286,6 +341,7 @@ function CreateProjectDialog({
             autoFocus
           />
         </Field>
+        <Hint className="-mt-3">{GUIDE.project.hint}</Hint>
         <Field label="Avain (tikettien etuliite, esim. TII-42). Ei voi muuttaa myöhemmin.">
           <input
             className={`${inputClass} font-mono uppercase`}
@@ -322,9 +378,15 @@ function CreateProjectDialog({
           <button type="button" className={ghostButton} onClick={onClose}>
             Peruuta
           </button>
-          <button type="submit" className={primaryButton} disabled={saving}>
-            Luo projekti
-          </button>
+          {createdKey ? (
+            <Link href={`/projects/${createdKey}`} className={primaryButton}>
+              Avaa projekti
+            </Link>
+          ) : (
+            <button type="submit" className={primaryButton} disabled={saving}>
+              Luo projekti
+            </button>
+          )}
         </div>
       </form>
     </Dialog>

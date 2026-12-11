@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Check, Layers3, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { ColumnSettings } from "@/lib/planning";
+import { GUIDE, PAGE_GUIDE } from "@/lib/project-guide";
 import { TICKET_TYPES, type TicketType } from "@/lib/projects";
 
 type Board = {
@@ -305,6 +306,7 @@ export function QuickAdd({
 
         {target === "project" && (
           <>
+            <p className="-mt-3 mb-5 text-xs leading-4 text-[#8b8998]">{PAGE_GUIDE.quickAdd.body[0]}</p>
             <section>
               <h1 className="text-sm font-semibold text-[#302e40]">Projekti</h1>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -338,6 +340,7 @@ export function QuickAdd({
                     onChange={(event) => setTitle(event.target.value)}
                     required
                   />
+                  <span className="mt-1.5 block text-xs leading-4 text-[#8b8998]">{GUIDE.ticket.hint}</span>
                 </label>
                 <div>
                   <p className="mb-2 text-sm font-semibold text-[#302e40]">Tyyppi</p>
