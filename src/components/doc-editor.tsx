@@ -18,15 +18,28 @@ import {
   Strikethrough,
   Underline as UnderlineIcon,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { TICKET_IMAGE_NODE } from "@/lib/ticket-images";
+import { TicketImage, imageFilesOf, uploadTicketImage } from "@/components/ticket-image";
 
 type Props = {
   content: JSONContent;
   onChange: (content: JSONContent) => void;
+  /** Let images be dropped or pasted in. They are uploaded and shown in the text. */
+  images?: boolean;
+  /** Told why an image could not be added. */
+  onImageError?: (message: string) => void;
 };
 
-export function DocEditor({ content, onChange }: Props) {
+export function DocEditor({ content, onChange, images = false, onImageError }: Props) {
   const onChangeRef = useRef(onChange);
+  const onImageErrorRef = useRef(onImageError);
+  const [uploading, setUploading] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+
+  useEffect(() => {
+    onImageErrorRef.current = onImageError;
+  }, [onImageError]);
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -47,17 +60,72 @@ export function DocEditor({ content, onChange }: Props) {
       Placeholder.configure({
         placeholder: "Start writing…",
       }),
+      TicketImage,
     ],
     content,
     editorProps: {
       attributes: {
         class: "doc-editor",
       },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = images && !moved ? imageFilesOf(event.dataTransfer) : [];
+        if (files.length === 0) return false;
+        event.preventDefault();
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        void addImages(files, at);
+        return true;
+      },
+      handlePaste: (_view, event) => {
+        const files = images ? imageFilesOf(event.clipboardData) : [];
+        if (files.length === 0) return false;
+        event.preventDefault();
+        void addImages(files);
+        return true;
+      },
     },
     onUpdate: ({ editor: next }) => {
       onChangeRef.current(next.getJSON());
     },
   });
+
+  /** Uploads the files and puts them at `at`, or at the cursor; a drop outside the text goes to the end. */
+  async function addImages(files: File[], at?: number | "end") {
+    setUploading((count) => count + files.length);
+    for (const file of files) {
+      const result = await uploadTicketImage(file);
+      setUploading((count) => count - 1);
+      if ("error" in result) {
+        onImageErrorRef.current?.(result.error);
+        continue;
+      }
+      const current = editorRef.current;
+      if (!current || current.isDestroyed) return;
+      const node = { type: TICKET_IMAGE_NODE, attrs: { path: result.path, alt: file.name } };
+      const size = current.state.doc.content.size;
+      // The text may have changed while the file uploaded, so the position is clamped.
+      const position = at === "end" ? size : at === undefined ? undefined : Math.min(at, size);
+      if (position === undefined) current.chain().focus().insertContent(node).run();
+      else current.chain().insertContentAt(position, node).run();
+      if (typeof at === "number") at = Math.min(at + 1, current.state.doc.content.size);
+    }
+  }
+
+  function onFrameDrop(event: DragEvent) {
+    setDragOver(false);
+    // A drop on the text itself was handled by the editor.
+    if (!images || event.defaultPrevented) return;
+    const files = imageFilesOf(event.dataTransfer);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addImages(files, "end");
+  }
+
+  function onFrameDragOver(event: DragEvent) {
+    if (!images || !event.dataTransfer.types.includes("Files")) return;
+    // Without this the browser opens the dropped file in place of the page.
+    event.preventDefault();
+    setDragOver(true);
+  }
 
   function setLink() {
     if (!editor) return;
@@ -70,6 +138,11 @@ export function DocEditor({ content, onChange }: Props) {
     if (!href) return;
     editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
   }
+
+  const editorRef = useRef(editor);
+  useEffect(() => {
+    editorRef.current = editor;
+  }, [editor]);
 
   useEffect(() => {
     if (!editor) return;
@@ -131,7 +204,12 @@ export function DocEditor({ content, onChange }: Props) {
   }
 
   return (
-    <div>
+    <div
+      onDragOver={onFrameDragOver}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={onFrameDrop}
+      className={dragOver ? "rounded-xl outline-2 outline-dashed outline-[#6c63ff]" : undefined}
+    >
       <div className="sticky top-16 z-10 -mx-4 mb-6 flex flex-wrap items-center gap-0.5 border-b border-[#ecebf2] bg-[#f7f7fa]/90 px-4 py-2 backdrop-blur md:mx-0 md:rounded-xl md:border md:bg-white md:px-2 md:shadow-[0_1px_0_rgba(24,22,48,0.03)]">
         <ToolbarButton
           label="Bold"
@@ -235,6 +313,11 @@ export function DocEditor({ content, onChange }: Props) {
         </ToolbarButton>
       </div>
       <EditorContent editor={editor} />
+      {uploading > 0 && (
+        <p role="status" className="px-1 pb-2 text-xs text-[#8b8998]">
+          Ladataan kuvaa…
+        </p>
+      )}
     </div>
   );
 }

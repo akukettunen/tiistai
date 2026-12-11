@@ -317,8 +317,14 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>
         {isEmptyDoc(ticket.description) && <Hint className="mb-2">{GUIDE.ticket.good}</Hint>}
         <div className={editorFrame}>
-          <DocEditor content={ticket.description as JSONContent} onChange={saveDescription} />
+          <DocEditor
+            content={ticket.description as JSONContent}
+            onChange={saveDescription}
+            images
+            onImageError={notify}
+          />
         </div>
+        <Hint className="mt-1.5">Kuvan voi raahata tai liittää (⌘V) kuvaukseen.</Hint>
       </section>
 
       <div className="flex items-center gap-2 border-t border-[#f0f0f5] px-5 py-3">

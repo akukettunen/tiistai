@@ -1,7 +1,9 @@
 "use client";
 
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Check, X } from "lucide-react";
+import { useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { Check, ImagePlus, X } from "lucide-react";
+import { discardTicketImages, imageFilesOf, uploadTicketImage, useTicketImageUrl } from "@/components/ticket-image";
+import { docWithImages } from "@/lib/ticket-images";
 import { TICKET_DIALOG_GUIDE } from "@/lib/project-guide";
 import { TONES } from "@/lib/project-colors";
 import { ALL_STATUSES, TICKET_TYPES, labelOf, liveTagIds, textToDoc, type TicketType } from "@/lib/projects";
@@ -15,7 +17,12 @@ import { Dialog, Field, ghostButton, inputClass, primaryButton } from "./ui";
  * from (a feature, a milestone, a kanban column) decides the rest.
  */
 export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; onClose: () => void }) {
-  const { features, milestones, tags, createTicket } = useProject();
+  const { features, milestones, tags, createTicket, notify } = useProject();
+  // Uploaded already; they join the description when the ticket is created.
+  const [images, setImages] = useState<{ path: string; name: string }[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [type, setType] = useState<TicketType>("feature");
   const [notes, setNotes] = useState("");
@@ -34,9 +41,52 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
         ? `Sarake: ${labelOf(ALL_STATUSES, preset.status)}`
         : null;
 
+  async function addImages(files: File[]) {
+    setUploading((count) => count + files.length);
+    for (const file of files) {
+      const result = await uploadTicketImage(file);
+      setUploading((count) => count - 1);
+      if ("error" in result) notify(result.error);
+      else setImages((list) => [...list, { path: result.path, name: file.name }]);
+    }
+  }
+
+  function removeImage(path: string) {
+    setImages((list) => list.filter((image) => image.path !== path));
+    void discardTicketImages([path]);
+  }
+
+  /** Closing without creating leaves the uploaded files in no ticket, so they are removed. */
+  function close() {
+    void discardTicketImages(images.map((image) => image.path));
+    onClose();
+  }
+
+  function onDrop(event: DragEvent) {
+    setDragOver(false);
+    const files = imageFilesOf(event.dataTransfer);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addImages(files);
+  }
+
+  function onDragOver(event: DragEvent) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    // Without this the browser opens the dropped file in place of the page.
+    event.preventDefault();
+    setDragOver(true);
+  }
+
+  function onPaste(event: ClipboardEvent) {
+    const files = imageFilesOf(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addImages(files);
+  }
+
   async function submit(another: boolean) {
-    // The buttons are disabled while saving; this also stops a second Enter.
-    if (saving || !title.trim()) return;
+    // The buttons are disabled while saving or uploading; this also stops a second Enter.
+    if (saving || uploading > 0 || !title.trim()) return;
     setSaving(true);
     const created = await createTicket({
       title,
@@ -44,7 +94,13 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
       status: preset.status,
       feature_id: preset.feature_id,
       milestone_id: preset.milestone_id,
-      description: notes.trim() ? textToDoc(notes) : undefined,
+      description:
+        notes.trim() || images.length > 0
+          ? docWithImages(
+              textToDoc(notes),
+              images.map((image) => image.path),
+            )
+          : undefined,
       // An area deleted or turned into a label while the dialog was open is not attached.
       tag_ids: liveTagIds(areaIds, tags, "area"),
     });
@@ -58,6 +114,7 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
     }
     setTitle("");
     setNotes("");
+    setImages([]);
     titleInput.current?.focus();
   }
 
@@ -74,8 +131,18 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
   }
 
   return (
-    <Dialog title="Uusi tiketti" onClose={onClose} wide>
-      <form onSubmit={onSubmit} onKeyDown={onKeyDown} className="grid gap-5 md:grid-cols-[1fr_15rem]">
+    <Dialog title="Uusi tiketti" onClose={close} wide>
+      <form
+        onSubmit={onSubmit}
+        onKeyDown={onKeyDown}
+        onDragOver={onDragOver}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={onDrop}
+        onPaste={onPaste}
+        className={`grid gap-5 rounded-xl md:grid-cols-[1fr_15rem] ${
+          dragOver ? "outline-2 outline-offset-4 outline-dashed outline-[#6c63ff]" : ""
+        }`}
+      >
         <div className="space-y-3.5">
           {context && <p className="text-xs font-semibold text-[#8b8998]">{context}</p>}
           <Field label="Otsikko">
@@ -121,19 +188,51 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
               onChange={(event) => setNotes(event.target.value)}
             />
           </Field>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-[#6c63ff] hover:bg-[#f3f2ff]"
+              >
+                <ImagePlus size={14} /> Kuva
+              </button>
+              <span className="text-xs text-[#8b8998]">
+                {uploading > 0 ? "Ladataan kuvaa…" : "tai raahaa tai liitä (⌘V) kuvakaappaus tähän ikkunaan"}
+              </span>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                hidden
+                onChange={(event) => {
+                  void addImages(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }}
+              />
+            </div>
+            {images.length > 0 && (
+              <ul className="mt-2 flex flex-wrap gap-2" aria-label="Kuvat">
+                {images.map((image) => (
+                  <ImageThumb key={image.path} image={image} onRemove={() => removeImage(image.path)} />
+                ))}
+              </ul>
+            )}
+          </div>
           <div className="flex flex-wrap justify-end gap-2 pt-1">
-            <button type="button" className={ghostButton} onClick={onClose}>
+            <button type="button" className={ghostButton} onClick={close}>
               Peruuta
             </button>
             <button
               type="button"
               className={ghostButton}
-              disabled={!title.trim() || saving}
+              disabled={!title.trim() || saving || uploading > 0}
               onClick={() => void submit(true)}
             >
               Luo ja uusi
             </button>
-            <button type="submit" className={primaryButton} disabled={!title.trim() || saving}>
+            <button type="submit" className={primaryButton} disabled={!title.trim() || saving || uploading > 0}>
               Luo
             </button>
           </div>
@@ -165,5 +264,26 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
         </aside>
       </form>
     </Dialog>
+  );
+}
+
+function ImageThumb({ image, onRemove }: { image: { path: string; name: string }; onRemove: () => void }) {
+  const url = useTicketImageUrl(image.path);
+  return (
+    <li className="relative size-20 overflow-hidden rounded-lg border border-[#e4e3eb] bg-[#f6f6fa]">
+      {url && (
+        // A local or signed URL of a just-uploaded file; next/image has nothing to optimise.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt={image.name} className="size-full object-cover" />
+      )}
+      <button
+        type="button"
+        aria-label={`Poista kuva ${image.name}`}
+        onClick={onRemove}
+        className="absolute right-0.5 top-0.5 grid size-5 place-items-center rounded-full bg-[#29283a]/80 text-white hover:bg-[#29283a]"
+      >
+        <X size={12} />
+      </button>
+    </li>
   );
 }
