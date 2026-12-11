@@ -31,6 +31,7 @@ import { createClient } from "@/lib/supabase/client";
 import { FeaturePanel } from "./feature-panel";
 import { FeaturesTab } from "./features-tab";
 import { ProjectSettings } from "./project-settings";
+import { TicketPanel } from "./ticket-panel";
 import { TicketsTab } from "./tickets-tab";
 
 export type TicketView = "board" | "list";
@@ -418,8 +419,6 @@ export function ProjectWorkspace({
     notify,
   };
 
-  // Used by the tabs added in later tasks.
-  void openTicketId;
 
   return (
     <ProjectContext.Provider value={value}>
@@ -482,6 +481,11 @@ export function ProjectWorkspace({
 
         {openFeatureId && features.some((f) => f.id === openFeatureId) && (
           <FeaturePanel key={openFeatureId} featureId={openFeatureId} />
+        )}
+
+        {/* Rendered after the feature panel so a ticket opened from a feature sits on top. */}
+        {openTicketId && tickets.some((t) => t.id === openTicketId) && (
+          <TicketPanel key={openTicketId} ticketId={openTicketId} />
         )}
 
         {settingsOpen && <ProjectSettings onClose={() => setSettingsOpen(false)} />}

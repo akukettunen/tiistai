@@ -1,0 +1,237 @@
+"use client";
+
+import type { JSONContent } from "@tiptap/react";
+import { useState, type ReactNode } from "react";
+import { Ban, ExternalLink, Trash2 } from "lucide-react";
+import { DocEditor } from "@/components/doc-editor";
+import {
+  ALL_STATUSES,
+  PRIORITIES,
+  TICKET_TYPES,
+  ticketKey,
+  type RichText,
+  type TicketPriority,
+  type TicketStatus,
+  type TicketType,
+} from "@/lib/projects";
+import { useProject } from "./project-workspace";
+import { TagPicker } from "./tag-picker";
+import {
+  EditableTitle,
+  SidePanel,
+  dangerButton,
+  editorFrame,
+  ghostButton,
+  inputClass,
+  selectClass,
+  useDebouncedSave,
+} from "./ui";
+
+export function TicketPanel({ ticketId }: { ticketId: string }) {
+  const { project, features, tickets, updateTicket, deleteTicket, setTicketTags, openTicket, notify } =
+    useProject();
+  const ticket = tickets.find((t) => t.id === ticketId);
+  const saveDescription = useDebouncedSave<JSONContent>((content) =>
+    void updateTicket(ticketId, { description: content as RichText }),
+  );
+
+  if (!ticket) return null;
+  const key = ticketKey(project, ticket);
+
+  async function copyKey() {
+    try {
+      await navigator.clipboard.writeText(key);
+      notify(`Kopioitu: ${key}`);
+    } catch {
+      notify("Kopiointi epäonnistui.");
+    }
+  }
+
+  function remove() {
+    if (window.confirm(`Poistetaanko tiketti ${key} pysyvästi? Tätä ei voi perua.`)) {
+      void deleteTicket(ticket!.id);
+    }
+  }
+
+  return (
+    <SidePanel
+      label={`Tiketti ${key}`}
+      onClose={() => openTicket(null)}
+      header={
+        <button
+          type="button"
+          onClick={() => void copyKey()}
+          title="Kopioi avain"
+          className="rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold text-[#6e6c7d] hover:bg-[#f2f2f6]"
+        >
+          {key}
+        </button>
+      }
+    >
+      <div className="px-3 pt-3">
+        <EditableTitle value={ticket.title} onSave={(title) => void updateTicket(ticket.id, { title })} />
+      </div>
+
+      <dl className="divide-y divide-[#f0f0f5] px-5 py-2">
+        <Row label="Status">
+          <select
+            className={selectClass}
+            aria-label="Status"
+            value={ticket.status}
+            onChange={(event) =>
+              void updateTicket(ticket.id, { status: event.target.value as TicketStatus })
+            }
+          >
+            {ALL_STATUSES.map((status) => (
+              <option key={status.id} value={status.id}>
+                {status.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="Tyyppi">
+          <select
+            className={selectClass}
+            aria-label="Tyyppi"
+            value={ticket.type}
+            onChange={(event) => void updateTicket(ticket.id, { type: event.target.value as TicketType })}
+          >
+            {TICKET_TYPES.map((type) => (
+              <option key={type.id} value={type.id}>
+                {type.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="Prioriteetti">
+          <select
+            className={selectClass}
+            aria-label="Prioriteetti"
+            value={ticket.priority}
+            onChange={(event) =>
+              void updateTicket(ticket.id, { priority: event.target.value as TicketPriority })
+            }
+          >
+            {PRIORITIES.map((priority) => (
+              <option key={priority.id} value={priority.id}>
+                {priority.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="Feature">
+          <select
+            className={`${selectClass} max-w-full`}
+            aria-label="Feature"
+            value={ticket.feature_id ?? ""}
+            onChange={(event) => void updateTicket(ticket.id, { feature_id: event.target.value || null })}
+          >
+            <option value="">Ei featurea</option>
+            {features.map((feature) => (
+              <option key={feature.id} value={feature.id}>
+                {feature.title}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="Tagit">
+          <TagPicker selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />
+        </Row>
+        <Row label="Branch">
+          <TextField
+            key={ticket.branch}
+            label="Branch"
+            value={ticket.branch}
+            mono
+            onSave={(branch) => void updateTicket(ticket.id, { branch })}
+          />
+        </Row>
+        <Row label="PR">
+          <div className="flex items-center gap-1">
+            <TextField
+              key={ticket.pr_url}
+              label="PR URL"
+              value={ticket.pr_url}
+              placeholder="https://…"
+              onSave={(pr_url) => void updateTicket(ticket.id, { pr_url })}
+            />
+            {/^https?:\/\//.test(ticket.pr_url) && (
+              <a
+                href={ticket.pr_url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Avaa PR"
+                className="rounded-lg p-1.5 text-[#6c63ff] hover:bg-[#f3f2ff]"
+              >
+                <ExternalLink size={15} />
+              </a>
+            )}
+          </div>
+        </Row>
+      </dl>
+
+      <section className="border-t border-[#f0f0f5] px-5 py-4">
+        <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>
+        <div className={editorFrame}>
+          <DocEditor content={ticket.description as JSONContent} onChange={saveDescription} />
+        </div>
+      </section>
+
+      <div className="flex items-center gap-2 border-t border-[#f0f0f5] px-5 py-3">
+        {ticket.status !== "cancelled" && (
+          <button className={ghostButton} onClick={() => void updateTicket(ticket.id, { status: "cancelled" })}>
+            <Ban size={15} /> Peru tiketti
+          </button>
+        )}
+        <button className={`${dangerButton} ml-auto`} onClick={remove}>
+          <Trash2 size={15} /> Poista
+        </button>
+      </div>
+    </SidePanel>
+  );
+}
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7rem_1fr] items-center gap-2 py-2">
+      <dt className="text-xs font-semibold text-[#6e6c7d]">{label}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </div>
+  );
+}
+
+/** Text input that saves on blur or Enter. Remount (key) to reset from outside. */
+function TextField({
+  label,
+  value,
+  placeholder,
+  mono = false,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  mono?: boolean;
+  onSave: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+
+  function commit() {
+    const next = draft.trim();
+    if (next !== value) onSave(next);
+  }
+
+  return (
+    <input
+      className={`${inputClass} ${mono ? "font-mono text-[13px]" : ""}`}
+      aria-label={label}
+      value={draft}
+      placeholder={placeholder}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
+  );
+}

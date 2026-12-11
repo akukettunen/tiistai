@@ -28,15 +28,30 @@ export const PROJECT_COLORS = [
   "#64748b",
 ];
 
-/** Closes on Esc unless a field inside already handled the key. */
+// Open dialogs and panels, oldest first. Esc closes only the topmost one.
+const escapeStack: { close: () => void }[] = [];
+
+function onEscapeKey(event: KeyboardEvent) {
+  // A field inside may already have handled Esc (cancel an edit, close a popover).
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  escapeStack[escapeStack.length - 1]?.close();
+}
+
+/** Closes on Esc when this is the topmost open dialog or panel. */
 function useEscape(onClose: () => void) {
+  const closeRef = useRef(onClose);
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    const entry = { close: () => closeRef.current() };
+    if (escapeStack.length === 0) window.addEventListener("keydown", onEscapeKey);
+    escapeStack.push(entry);
+    return () => {
+      escapeStack.splice(escapeStack.indexOf(entry), 1);
+      if (escapeStack.length === 0) window.removeEventListener("keydown", onEscapeKey);
+    };
+  }, []);
 }
 
 /** Centered modal dialog. */
