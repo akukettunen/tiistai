@@ -8,6 +8,7 @@ import {
   ALL_STATUSES,
   PRIORITIES,
   TICKET_TYPES,
+  openMilestones,
   ticketKey,
   type RichText,
   type TicketPriority,
@@ -28,7 +29,7 @@ import {
 } from "./ui";
 
 export function TicketPanel({ ticketId }: { ticketId: string }) {
-  const { project, features, tickets, updateTicket, deleteTicket, setTicketTags, openTicket, notify } =
+  const { project, features, tickets, milestones, updateTicket, deleteTicket, setTicketTags, openTicket, notify } =
     useProject();
   const ticket = tickets.find((t) => t.id === ticketId);
   const saveDescription = useDebouncedSave<JSONContent>((content) =>
@@ -37,6 +38,13 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
 
   if (!ticket) return null;
   const key = ticketKey(project, ticket);
+  const feature = features.find((f) => f.id === ticket.feature_id);
+  const featureMilestone = milestones.find((m) => m.id === feature?.milestone_id);
+  // A shipped milestone takes nothing new; it is listed only when it is the current value.
+  const milestoneOptions = [
+    ...milestones.filter((m) => m.id === ticket.milestone_id && m.shipped_at !== null),
+    ...openMilestones(milestones),
+  ];
 
   async function copyKey() {
     try {
@@ -133,6 +141,27 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
               </option>
             ))}
           </select>
+        </Row>
+        <Row label="Milestone">
+          {feature ? (
+            <span className="text-sm text-[#6e6c7d]">
+              {featureMilestone ? `${featureMilestone.name} (featuren kautta)` : "Featurella ei ole milestonea"}
+            </span>
+          ) : (
+            <select
+              className={`${selectClass} max-w-full`}
+              aria-label="Milestone"
+              value={ticket.milestone_id ?? ""}
+              onChange={(event) => void updateTicket(ticket.id, { milestone_id: event.target.value || null })}
+            >
+              <option value="">Ei milestonea</option>
+              {milestoneOptions.map((milestone) => (
+                <option key={milestone.id} value={milestone.id}>
+                  {milestone.name}
+                </option>
+              ))}
+            </select>
+          )}
         </Row>
         <Row label="Tagit">
           <TagPicker selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />

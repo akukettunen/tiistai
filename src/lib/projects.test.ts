@@ -25,6 +25,8 @@ import {
   countdown,
   countdownLabel,
   effectiveMilestoneId,
+  errorText,
+  shortDateFi,
   hasFilters,
   isFeatureFinished,
   milestoneProgress,
@@ -599,5 +601,19 @@ describe("mergeSaved with milestones", () => {
     });
     expect(merged.milestone_added_at).toBe("2026-12-11T00:00:00Z");
     expect(merged.title).toBe("local edit");
+  });
+});
+
+describe("shortDateFi", () => {
+  it("formats an ISO date without leading zeros", () => {
+    expect(shortDateFi("2027-01-15")).toBe("15.1.");
+    expect(shortDateFi("2026-12-05")).toBe("5.12.");
+  });
+});
+
+describe("errorText", () => {
+  it("translates the shipped-milestone refusal and passes other messages through", () => {
+    expect(errorText("milestone is shipped")).toBe("Milestone on jo julkaistu.");
+    expect(errorText("something else")).toBe("something else");
   });
 });

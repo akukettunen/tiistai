@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { X } from "lucide-react";
 import { PHASES, type ProjectPhase } from "@/lib/projects";
 import { useProject } from "./project-workspace";
 import {
@@ -25,6 +26,15 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
   const [phase, setPhase] = useState<ProjectPhase>(project.phase);
   const [description, setDescription] = useState(project.description);
   const [repoUrl, setRepoUrl] = useState(project.repo_url);
+  const [checklist, setChecklist] = useState(project.release_checklist);
+  const [checklistDraft, setChecklistDraft] = useState("");
+
+  function addChecklistItem() {
+    const text = checklistDraft.trim();
+    if (!text) return;
+    setChecklist((items) => [...items, text]);
+    setChecklistDraft("");
+  }
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
@@ -38,6 +48,8 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
       phase,
       description,
       repo_url: repoUrl.trim(),
+      // Text still in the add field counts: Tallenna should not silently drop it.
+      release_checklist: checklistDraft.trim() ? [...checklist, checklistDraft.trim()] : checklist,
     });
     if (ok) onClose();
   }
@@ -100,6 +112,42 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
           <ColorPicker value={color} onChange={setColor} />
         </div>
         <LogoPicker value={logo} color={color} onChange={setLogo} />
+        <div>
+          <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">
+            Julkaisun checklist (pohja uusille milestoneille)
+          </span>
+          {checklist.length > 0 && (
+            <ol className="mb-2 space-y-1">
+              {checklist.map((text, index) => (
+                <li key={index} className="flex items-center gap-2 rounded-lg bg-[#f7f7fb] px-2.5 py-1.5 text-sm">
+                  <span className="min-w-0 flex-1">{text}</span>
+                  <button
+                    type="button"
+                    aria-label={`Poista kohta: ${text}`}
+                    className="rounded p-0.5 text-[#a8a6b5] hover:text-[#c62f3a]"
+                    onClick={() => setChecklist((items) => items.filter((_, i) => i !== index))}
+                  >
+                    <X size={14} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <input
+            className={inputClass}
+            placeholder="Lisää kohta, esim. Testattu tuotannossa"
+            aria-label="Lisää checklist-kohta"
+            value={checklistDraft}
+            maxLength={120}
+            onChange={(event) => setChecklistDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              // Enter adds an item instead of submitting the whole form.
+              event.preventDefault();
+              addChecklistItem();
+            }}
+          />
+        </div>
         {error && (
           <p role="alert" className="text-sm text-[#c62f3a]">
             {error}

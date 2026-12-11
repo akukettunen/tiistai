@@ -14,6 +14,8 @@ import { ArrowLeft, Settings, X } from "lucide-react";
 import { AppTopBar } from "@/components/app-top-bar";
 import {
   PHASES,
+  errorText,
+  fetchAllRows,
   labelOf,
   mergeSaved,
   mirrorsBuilding,
@@ -24,6 +26,7 @@ import {
   shouldOfferShip,
   ticketKey,
   type Feature,
+  type Milestone,
   type Project,
   type ProjectTab,
   type Tag,
@@ -34,6 +37,8 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { FeaturePanel } from "./feature-panel";
 import { FeaturesTab } from "./features-tab";
+import { MilestonePanel } from "./milestone-panel";
+import { RoadmapTab } from "./roadmap-tab";
 import { ProjectSettings } from "./project-settings";
 import { TicketPanel } from "./ticket-panel";
 import { TicketsTab } from "./tickets-tab";
@@ -47,6 +52,7 @@ export type ProjectContextValue = {
   features: Feature[];
   tickets: Ticket[];
   tags: Tag[];
+  milestones: Milestone[];
   today: string;
   updateProject(patch: Partial<Project>): Promise<boolean>;
   createFeature(title: string): Promise<Feature | null>;
@@ -57,6 +63,7 @@ export type ProjectContextValue = {
     status?: TicketStatus;
     type?: TicketType;
     feature_id?: string | null;
+    milestone_id?: string | null;
   }): Promise<Ticket | null>;
   updateTicket(id: string, patch: Partial<Omit<Ticket, "tag_ids">>): Promise<void>;
   deleteTicket(id: string): Promise<void>;
@@ -64,6 +71,17 @@ export type ProjectContextValue = {
   createTag(name: string, color?: string): Promise<Tag | null>;
   updateTag(id: string, patch: Partial<Pick<Tag, "name" | "color">>): Promise<boolean>;
   deleteTag(id: string): Promise<void>;
+  createMilestone(input: { name: string; target_date: string | null }): Promise<Milestone | null>;
+  updateMilestone(
+    id: string,
+    patch: Partial<Pick<Milestone, "name" | "description" | "target_date" | "started_at" | "checklist">>,
+  ): Promise<void>;
+  /** Features go to Myöhemmin and loose tickets lose the milestone; nothing else is deleted. */
+  deleteMilestone(id: string): Promise<void>;
+  /** Unfinished work moves to `moveTo`, or to Myöhemmin when it is null. */
+  shipMilestone(id: string, moveTo: string | null): Promise<boolean>;
+  unshipMilestone(id: string): Promise<void>;
+  openMilestone(id: string | null): void;
   openTicket(id: string | null): void;
   openFeature(id: string | null): void;
   notify(message: string, action?: ToastAction): void;
@@ -86,6 +104,7 @@ function setQueryParam(name: string, value: string | null) {
 }
 
 const TABS: { id: ProjectTab; label: string }[] = [
+  { id: "roadmap", label: "Roadmap" },
   { id: "features", label: "Featuret" },
   { id: "tickets", label: "Tiketit" },
 ];
@@ -97,6 +116,7 @@ export function ProjectWorkspace({
   features: initialFeatures,
   tickets: initialTickets,
   tags: initialTags,
+  milestones: initialMilestones,
   initialTab,
   initialView,
   initialTicketKey,
@@ -107,6 +127,7 @@ export function ProjectWorkspace({
   features: Feature[];
   tickets: Ticket[];
   tags: Tag[];
+  milestones: Milestone[];
   initialTab: ProjectTab;
   initialView: TicketView;
   initialTicketKey: string | null;
@@ -116,6 +137,8 @@ export function ProjectWorkspace({
   const [features, setFeatures] = useState(initialFeatures);
   const [tickets, setTickets] = useState(initialTickets);
   const [tags, setTags] = useState(initialTags);
+  const [milestones, setMilestones] = useState(initialMilestones);
+  const [openMilestoneId, setOpenMilestoneId] = useState<string | null>(null);
   const [tab, setTab] = useState(initialTab);
   const [view, setView] = useState(initialView);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -130,9 +153,9 @@ export function ProjectWorkspace({
   const toastTimer = useRef<number | undefined>(undefined);
 
   // Latest state for mutations, so their callbacks stay stable.
-  const state = useRef({ project, features, tickets, tags, openTicketId });
+  const state = useRef({ project, features, tickets, tags, milestones, openTicketId });
   useEffect(() => {
-    state.current = { project, features, tickets, tags, openTicketId };
+    state.current = { project, features, tickets, tags, milestones, openTicketId };
   });
   // Rows being deleted. A panel's pending description save flushes as the panel
   // unmounts, before the state above reflects the delete; such saves are dropped.
@@ -153,6 +176,7 @@ export function ProjectWorkspace({
   }, []);
 
   const openFeature = useCallback((id: string | null) => setOpenFeatureId(id), []);
+  const openMilestone = useCallback((id: string | null) => setOpenMilestoneId(id), []);
 
   function selectTab(next: ProjectTab) {
     setTab(next);
@@ -165,13 +189,88 @@ export function ProjectWorkspace({
   }
 
   const actions = useMemo(() => {
+    /**
+     * Re-reads the two stamps only the database sets: when each ticket came
+     * under its milestone, and when each milestone started. Only those fields
+     * are merged, so edits in flight are not undone.
+     */
+    async function syncDerived() {
+      const projectId = state.current.project.id;
+      try {
+        const [stamps, starts] = await Promise.all([
+          fetchAllRows<Pick<Ticket, "id" | "milestone_added_at">>((from, to) =>
+            supabase
+              .from("tickets")
+              .select("id, milestone_added_at")
+              .eq("project_id", projectId)
+              .order("id")
+              .range(from, to),
+          ),
+          fetchAllRows<Pick<Milestone, "id" | "started_at">>((from, to) =>
+            supabase
+              .from("milestones")
+              .select("id, started_at")
+              .eq("project_id", projectId)
+              .order("id")
+              .range(from, to),
+          ),
+        ]);
+        const addedAt = new Map(stamps.map((row) => [row.id, row.milestone_added_at]));
+        const startedAt = new Map(starts.map((row) => [row.id, row.started_at]));
+        setTickets((list) =>
+          list.map((t) => (addedAt.has(t.id) ? { ...t, milestone_added_at: addedAt.get(t.id) ?? null } : t)),
+        );
+        setMilestones((list) =>
+          list.map((m) => (startedAt.has(m.id) ? { ...m, started_at: startedAt.get(m.id) ?? null } : m)),
+        );
+      } catch {
+        // The counts catch up on the next load; nothing the user did was lost.
+      }
+    }
+
+    /** Re-reads features, tickets and milestones after a change the database made across many rows. */
+    async function reload() {
+      const projectId = state.current.project.id;
+      try {
+        const [featureRows, ticketRows, milestoneRows] = await Promise.all([
+          fetchAllRows<Feature>((from, to) =>
+            supabase
+              .from("project_features")
+              .select("*")
+              .eq("project_id", projectId)
+              .order("position")
+              .order("created_at")
+              .range(from, to),
+          ),
+          fetchAllRows<Omit<Ticket, "tag_ids">>((from, to) =>
+            supabase.from("tickets").select("*").eq("project_id", projectId).order("number").range(from, to),
+          ),
+          fetchAllRows<Milestone>((from, to) =>
+            supabase
+              .from("milestones")
+              .select("*")
+              .eq("project_id", projectId)
+              .order("created_at")
+              .order("id")
+              .range(from, to),
+          ),
+        ]);
+        const tagIds = new Map(state.current.tickets.map((t) => [t.id, t.tag_ids]));
+        setFeatures(featureRows);
+        setTickets(ticketRows.map((row) => ({ ...row, tag_ids: tagIds.get(row.id) ?? [] })));
+        setMilestones(milestoneRows);
+      } catch {
+        notify("Päivitys epäonnistui. Lataa sivu uudelleen.");
+      }
+    }
+
     async function updateProject(patch: Partial<Project>) {
       const previous = state.current.project;
       setProject({ ...previous, ...patch });
       const { error } = await supabase.from("projects").update(patch).eq("id", previous.id);
       if (error) {
         setProject(previous);
-        notify(error.message);
+        notify(errorText(error.message));
         return false;
       }
       return true;
@@ -202,12 +301,24 @@ export function ProjectWorkspace({
     async function updateFeature(id: string, patch: Partial<Feature>) {
       const previous = state.current.features.find((f) => f.id === id);
       if (!previous || deleting.current.has(id)) return;
-      setFeatures((list) => list.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+      const moved = "milestone_id" in patch && (patch.milestone_id ?? null) !== previous.milestone_id;
+      // The database moves the stage with the milestone (planned <-> shaped); mirror that here.
+      let local = patch;
+      if (moved && patch.stage === undefined) {
+        if (patch.milestone_id && previous.milestone_id === null && ["idea", "shaped"].includes(previous.stage)) {
+          local = { ...patch, stage: "planned" };
+        } else if (!patch.milestone_id && previous.stage === "planned") {
+          local = { ...patch, stage: "shaped" };
+        }
+      }
+      setFeatures((list) => list.map((f) => (f.id === id ? { ...f, ...local } : f)));
       const { error } = await supabase.from("project_features").update(patch).eq("id", id);
       if (error) {
-        setFeatures((list) => list.map((f) => (f.id === id ? revertPatch(f, previous, patch) : f)));
-        notify(error.message);
+        setFeatures((list) => list.map((f) => (f.id === id ? revertPatch(f, previous, local) : f)));
+        notify(errorText(error.message));
+        return;
       }
+      if (moved) await syncDerived();
     }
 
     async function deleteFeature(id: string) {
@@ -234,6 +345,7 @@ export function ProjectWorkspace({
       status?: TicketStatus;
       type?: TicketType;
       feature_id?: string | null;
+      milestone_id?: string | null;
     }) {
       const title = input.title.trim();
       if (!title) return null;
@@ -249,11 +361,12 @@ export function ProjectWorkspace({
           ...(input.status ? { status: input.status } : {}),
           ...(input.type ? { type: input.type } : {}),
           ...(input.feature_id ? { feature_id: input.feature_id } : {}),
+          ...(input.milestone_id && !input.feature_id ? { milestone_id: input.milestone_id } : {}),
         })
         .select()
         .single<Omit<Ticket, "tag_ids">>();
       if (error || !data) {
-        notify(error?.message ?? "Tiketin luonti epäonnistui.");
+        notify(error ? errorText(error.message) : "Tiketin luonti epäonnistui.");
         return null;
       }
       const ticket: Ticket = { ...data, tag_ids: [] };
@@ -264,7 +377,9 @@ export function ProjectWorkspace({
     async function updateTicket(id: string, patch: Partial<Omit<Ticket, "tag_ids">>) {
       const previous = state.current.tickets.find((t) => t.id === id);
       if (!previous || deleting.current.has(id)) return;
-      setTickets((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+      // A ticket under a feature takes the feature's milestone; the database clears its own.
+      const local = patch.feature_id ? { ...patch, milestone_id: null } : patch;
+      setTickets((list) => list.map((t) => (t.id === id ? { ...t, ...local } : t)));
       const { data, error } = await supabase
         .from("tickets")
         .update(patch)
@@ -274,12 +389,16 @@ export function ProjectWorkspace({
       // Deleted while the save was in flight: nothing to save or report.
       if (deleting.current.has(id)) return;
       if (error || !data) {
-        setTickets((list) => list.map((t) => (t.id === id ? revertPatch<Ticket>(t, previous, patch) : t)));
-        notify(error?.message ?? "Tallennus epäonnistui.");
+        setTickets((list) => list.map((t) => (t.id === id ? revertPatch<Ticket>(t, previous, local) : t)));
+        notify(error ? errorText(error.message) : "Tallennus epäonnistui.");
         return;
       }
-      // Take trigger-set fields (completed_at, planned_week) from the saved row.
+      // Take trigger-set fields (completed_at, planned_week, milestone_added_at) from the saved row.
       setTickets((list) => list.map((t) => (t.id === id ? mergeSaved(t, data) : t)));
+      // The first ticket in progress starts its milestone in the database.
+      if (data.status === "in_progress" && state.current.milestones.some((m) => m.started_at === null)) {
+        void syncDerived();
+      }
       // The database moves the feature to "building"; mirror that here.
       if (mirrorsBuilding(patch, data)) {
         setFeatures((list) =>
@@ -416,7 +535,107 @@ export function ProjectWorkspace({
       }
     }
 
+    async function createMilestone(input: { name: string; target_date: string | null }) {
+      const name = input.name.trim().slice(0, 80);
+      if (!name) return null;
+      const { data, error } = await supabase
+        .from("milestones")
+        .insert({
+          owner_id: userId,
+          project_id: state.current.project.id,
+          name,
+          target_date: input.target_date,
+        })
+        .select()
+        .single<Milestone>();
+      if (error || !data) {
+        notify(error?.message ?? "Milestonen luonti epäonnistui.");
+        return null;
+      }
+      setMilestones((list) => [...list, data]);
+      return data;
+    }
+
+    async function updateMilestone(
+      id: string,
+      patch: Partial<Pick<Milestone, "name" | "description" | "target_date" | "started_at" | "checklist" | "shipped_at">>,
+    ) {
+      const previous = state.current.milestones.find((m) => m.id === id);
+      if (!previous || deleting.current.has(id)) return;
+      setMilestones((list) => list.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+      const { error } = await supabase.from("milestones").update(patch).eq("id", id);
+      if (error) {
+        setMilestones((list) => list.map((m) => (m.id === id ? revertPatch<Milestone>(m, previous, patch) : m)));
+        notify(errorText(error.message));
+      }
+    }
+
+    async function deleteMilestone(id: string) {
+      const removed = state.current.milestones.find((m) => m.id === id);
+      if (!removed) return;
+      // What the database does on delete, remembered so a failure can put it back.
+      const movedFeatures = state.current.features
+        .filter((f) => f.milestone_id === id)
+        .map((f) => ({ id: f.id, stage: f.stage }));
+      const featureIds = new Set(movedFeatures.map((f) => f.id));
+      const touchedTickets = state.current.tickets
+        .filter((t) => t.milestone_id === id || (t.feature_id !== null && featureIds.has(t.feature_id)))
+        .map((t) => ({ id: t.id, milestone_id: t.milestone_id, milestone_added_at: t.milestone_added_at }));
+      const ticketIds = new Set(touchedTickets.map((t) => t.id));
+
+      deleting.current.add(id);
+      setOpenMilestoneId((open) => (open === id ? null : open));
+      setMilestones((list) => list.filter((m) => m.id !== id));
+      setFeatures((list) =>
+        list.map((f) =>
+          featureIds.has(f.id)
+            ? { ...f, milestone_id: null, stage: f.stage === "planned" ? "shaped" : f.stage }
+            : f,
+        ),
+      );
+      setTickets((list) =>
+        list.map((t) => (ticketIds.has(t.id) ? { ...t, milestone_id: null, milestone_added_at: null } : t)),
+      );
+      const { error } = await supabase.from("milestones").delete().eq("id", id);
+      if (error) {
+        deleting.current.delete(id);
+        setMilestones((list) => restoreRow(list, removed));
+        setFeatures((list) =>
+          list.map((f) => {
+            const before = movedFeatures.find((row) => row.id === f.id);
+            return before ? { ...f, milestone_id: id, stage: before.stage } : f;
+          }),
+        );
+        setTickets((list) =>
+          list.map((t) => {
+            const before = touchedTickets.find((row) => row.id === t.id);
+            return before ? { ...t, ...before } : t;
+          }),
+        );
+        notify(error.message);
+      }
+    }
+
+    async function shipMilestone(id: string, moveTo: string | null) {
+      const { error } = await supabase.rpc("ship_milestone", { p_milestone: id, p_move_to: moveTo });
+      if (error) {
+        notify(errorText(error.message));
+        return false;
+      }
+      await reload();
+      return true;
+    }
+
+    async function unshipMilestone(id: string) {
+      await updateMilestone(id, { shipped_at: null });
+    }
+
     return {
+      createMilestone,
+      updateMilestone,
+      deleteMilestone,
+      shipMilestone,
+      unshipMilestone,
       updateProject,
       createFeature,
       updateFeature,
@@ -436,10 +655,12 @@ export function ProjectWorkspace({
     features,
     tickets,
     tags,
+    milestones,
     today,
     ...actions,
     openTicket,
     openFeature,
+    openMilestone,
     notify,
   };
 
@@ -496,12 +717,19 @@ export function ProjectWorkspace({
         </div>
 
         <main className="min-h-0 flex-1 overflow-auto">
-          {tab === "features" ? (
+          {tab === "roadmap" ? (
+            <RoadmapTab />
+          ) : tab === "features" ? (
             <FeaturesTab />
           ) : (
             <TicketsTab view={view} onViewChange={selectView} />
           )}
         </main>
+
+        {/* Panels stack in this order: a feature opened from a milestone sits on top of it. */}
+        {openMilestoneId && milestones.some((m) => m.id === openMilestoneId) && (
+          <MilestonePanel key={openMilestoneId} milestoneId={openMilestoneId} />
+        )}
 
         {openFeatureId && features.some((f) => f.id === openFeatureId) && (
           <FeaturePanel key={openFeatureId} featureId={openFeatureId} />

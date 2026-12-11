@@ -280,13 +280,13 @@ export function countdownLabel(value: Countdown): string {
   return "";
 }
 
-export type MilestoneProgress = {
+export type MilestoneProgress<F = Feature> = {
   must: { done: number; total: number };
   nice: { done: number; total: number };
   /** Tickets that came under the milestone after it started; 0 when not started. */
   added: number;
   /** Must features with no live tickets yet: scope nobody has broken down. */
-  unbrokenMust: Feature[];
+  unbrokenMust: F[];
   checklist: { done: number; total: number };
   /** Must and nice tickets not yet done. */
   openTickets: number;
@@ -297,7 +297,11 @@ export type MilestoneProgress = {
  * tickets are left out; a ticket under a nice feature is nice, everything else
  * (must features, loose tickets) is must.
  */
-export function milestoneProgress(milestone: Milestone, features: Feature[], tickets: Ticket[]): MilestoneProgress {
+export function milestoneProgress<F extends Pick<Feature, "id" | "milestone_id" | "scope" | "stage">>(
+  milestone: Pick<Milestone, "id" | "started_at" | "checklist">,
+  features: F[],
+  tickets: Pick<Ticket, "status" | "feature_id" | "milestone_id" | "milestone_added_at">[],
+): MilestoneProgress<F> {
   const own = features.filter((feature) => feature.milestone_id === milestone.id);
   const scopeOf = new Map(own.map((feature) => [feature.id, feature.scope]));
   const must = { done: 0, total: 0 };
@@ -348,6 +352,18 @@ export function isFeatureFinished(feature: Pick<Feature, "id" | "stage">, ticket
     own.some((ticket) => ticket.status === "done") &&
     own.every((ticket) => ticket.status === "done" || ticket.status === "cancelled")
   );
+}
+
+/** "2027-01-15" -> "15.1." */
+export function shortDateFi(date: string): string {
+  const [, month, day] = date.split("-");
+  return `${Number(day)}.${Number(month)}.`;
+}
+
+/** Database errors the user can cause, in Finnish; anything else passes through. */
+export function errorText(message: string): string {
+  if (message.includes("milestone is shipped")) return "Milestone on jo julkaistu.";
+  return message;
 }
 
 export function templateToChecklist(template: string[]): ChecklistItem[] {

@@ -7,9 +7,12 @@ import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { AppTopBar } from "@/components/app-top-bar";
 import {
   PHASES,
+  countdown,
+  countdownLabel,
   isValidProjectKey,
   nextPosition,
   normalizeProjectKey,
+  shortDateFi,
   suggestProjectKey,
   type Project,
   type ProjectPhase,
@@ -30,16 +33,28 @@ import {
 } from "./ui";
 
 export type ProjectCounts = { features: number; openBugs: number; triage: number };
+/** A project's next open milestone and its must progress. */
+export type MilestoneInfo = {
+  name: string;
+  target_date: string | null;
+  must: { done: number; total: number };
+  /** Must features with no tickets yet, so "Must 0/0" is not read as done. */
+  unbroken: number;
+};
 
 export function ProjectsOverview({
   userId,
   projects: initialProjects,
   counts,
+  milestoneInfo,
+  today,
   loadError,
 }: {
   userId: string;
   projects: Project[];
   counts: Record<string, ProjectCounts>;
+  milestoneInfo: Record<string, MilestoneInfo>;
+  today: string;
   loadError: string | null;
 }) {
   const supabase = useMemo(() => createClient(), []);
@@ -115,6 +130,7 @@ export function ProjectsOverview({
                       <span className="rounded bg-[#f2f2f7] px-1.5 py-px font-mono text-[11px] font-semibold text-[#6e6c7d]">
                         {project.key}
                       </span>
+                      <MilestoneLine info={milestoneInfo[project.id]} phase={project.phase} today={today} />
                       <CountsLine counts={counts[project.id]} />
                       <ChevronRight size={16} className="text-[#9997a5]" />
                     </Link>
@@ -168,6 +184,35 @@ export function ProjectsOverview({
         />
       )}
     </div>
+  );
+}
+
+function MilestoneLine({
+  info,
+  phase,
+  today,
+}: {
+  info: MilestoneInfo | undefined;
+  phase: ProjectPhase;
+  today: string;
+}) {
+  if (!info) {
+    // An idea has no release to aim at yet; saying so would be noise.
+    return phase === "idea" ? null : <span className="text-xs text-[#a8a6b5]">ei milestonea</span>;
+  }
+  const left = countdown({ target_date: info.target_date, shipped_at: null }, today);
+  const when = info.target_date
+    ? [shortDateFi(info.target_date), countdownLabel(left)].filter(Boolean).join(" · ")
+    : null;
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 text-xs text-[#6e6c7d]">
+      <span className="font-semibold text-[#4a4858]">{info.name}</span>
+      {when && <span className={left.kind === "overdue" ? "font-semibold text-[#c62f3a]" : ""}>{when}</span>}
+      <span className="tabular-nums">
+        Must {info.must.done}/{info.must.total}
+      </span>
+      {info.unbroken > 0 && <span className="text-[#b45309]">{info.unbroken} ilman tikettejä</span>}
+    </span>
   );
 }
 

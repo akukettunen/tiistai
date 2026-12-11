@@ -1,7 +1,7 @@
 "use client";
 
 import { Bug, Wrench } from "lucide-react";
-import { PRIORITIES, labelOf, ticketKey, type Ticket } from "@/lib/projects";
+import { PRIORITIES, effectiveMilestoneId, labelOf, ticketKey, type Ticket } from "@/lib/projects";
 import { useProject } from "./project-workspace";
 
 export function TagChip({ name, color }: { name: string; color: string }) {
@@ -23,7 +23,9 @@ export function TypeIcon({ type }: { type: Ticket["type"] }) {
 
 /** Visual ticket card, shared by the kanban card and the drag overlay. */
 export function TicketCard({ ticket, dragging = false }: { ticket: Ticket; dragging?: boolean }) {
-  const { project, features, tags } = useProject();
+  const { project, features, tags, milestones } = useProject();
+  const milestoneId = effectiveMilestoneId(ticket, features);
+  const milestone = milestoneId ? milestones.find((m) => m.id === milestoneId) : null;
   const feature = ticket.feature_id ? features.find((f) => f.id === ticket.feature_id) : null;
   const priority = PRIORITIES.find((p) => p.id === ticket.priority);
   const ticketTags = tags.filter((tag) => ticket.tag_ids.includes(tag.id));
@@ -47,12 +49,17 @@ export function TicketCard({ ticket, dragging = false }: { ticket: Ticket; dragg
         )}
       </div>
       <p className="text-sm font-medium leading-5 text-[#29283a]">{ticket.title}</p>
-      {(feature || ticketTags.length > 0) && (
+      {(feature || milestone || ticketTags.length > 0) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
           {ticketTags.map((tag) => (
             <TagChip key={tag.id} name={tag.name} color={tag.color} />
           ))}
           {feature && <span className="truncate text-[11px] text-[#8b8998]">{feature.title}</span>}
+          {milestone && (
+            <span className="ml-auto shrink-0 rounded bg-[#f2f2f7] px-1 text-[10px] font-semibold text-[#6e6c7d]">
+              {milestone.name}
+            </span>
+          )}
         </div>
       )}
     </div>

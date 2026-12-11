@@ -5,7 +5,7 @@ import { useProject } from "./project-workspace";
 import { AddInput } from "./ui";
 
 export function FeaturesTab() {
-  const { features, tickets, createFeature, openFeature } = useProject();
+  const { features, tickets, milestones, createFeature, openFeature } = useProject();
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 md:px-7">
@@ -25,6 +25,7 @@ export function FeaturesTab() {
               <ul className="overflow-hidden rounded-2xl border border-[#e5e5ec] bg-white">
                 {rows.map((feature) => {
                   const progress = featureProgress(feature.id, tickets);
+                  const milestone = milestones.find((m) => m.id === feature.milestone_id);
                   return (
                     <li key={feature.id} className="border-b border-[#f0f0f5] last:border-b-0">
                       <button
@@ -34,6 +35,9 @@ export function FeaturesTab() {
                         <span className="min-w-0 flex-1 truncate text-sm font-medium">
                           {feature.title}
                         </span>
+                        {milestone && (
+                          <span className="shrink-0 truncate text-xs text-[#8b8998]">{milestone.name}</span>
+                        )}
                         {progress.total > 0 && (
                           <span className="shrink-0 text-xs tabular-nums text-[#6e6c7d]">
                             {progress.done}/{progress.total}

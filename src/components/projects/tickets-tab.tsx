@@ -24,6 +24,7 @@ import {
   isRecentlyDone,
   labelOf,
   nextPosition,
+  openMilestones,
   ticketKey,
   ticketsByStatus,
   type Ticket,
@@ -43,9 +44,9 @@ export function TicketsTab({
   view: TicketView;
   onViewChange: (view: TicketView) => void;
 }) {
-  const { tickets, features, tags } = useProject();
+  const { tickets, features, tags, milestones } = useProject();
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS);
-  const filtered = useMemo(() => filterTickets(tickets, filters), [tickets, filters]);
+  const filtered = useMemo(() => filterTickets(tickets, filters, features), [tickets, filters, features]);
 
   function toggleTag(id: string) {
     setFilters((current) => ({
@@ -116,6 +117,22 @@ export function TicketsTab({
             </option>
           ))}
         </select>
+        {milestones.length > 0 && (
+          <select
+            className={`${selectClass} max-w-44`}
+            aria-label="Milestone"
+            value={filters.milestoneId ?? ""}
+            onChange={(event) => setFilters({ ...filters, milestoneId: event.target.value || null })}
+          >
+            <option value="">Kaikki milestonet</option>
+            <option value="none">Ei milestonea</option>
+            {openMilestones(milestones).map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
+              </option>
+            ))}
+          </select>
+        )}
         {hasFilters(filters) && (
           <button
             type="button"
@@ -182,7 +199,7 @@ export function TicketsTab({
 // ---------------------------------------------------------------------------
 
 function Board({ tickets, filters }: { tickets: Ticket[]; filters: TicketFilters }) {
-  const { project, tickets: allTickets, today, createTicket, updateTicket, notify } = useProject();
+  const { project, features, tickets: allTickets, today, createTicket, updateTicket, notify } = useProject();
   const dndId = useId();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
@@ -196,7 +213,7 @@ function Board({ tickets, filters }: { tickets: Ticket[]; filters: TicketFilters
   async function addTicket(title: string, status: TicketStatus) {
     const created = await createTicket({ title, status });
     // Say so when the active filters hide the new ticket; otherwise it looks like the add failed.
-    if (created && filterTickets([created], filters).length === 0) {
+    if (created && filterTickets([created], filters, features).length === 0) {
       notify(`${ticketKey(project, created)} luotu. Suodatin piilottaa sen.`);
     }
   }

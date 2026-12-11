@@ -6,6 +6,7 @@ import {
   fetchAllRows,
   normalizeProjectKey,
   type Feature,
+  type Milestone,
   type Project,
   type ProjectTab,
   type Tag,
@@ -30,7 +31,7 @@ export default async function ProjectPage({
     .maybeSingle<Project>();
   if (!project) notFound();
 
-  const [features, tags, ticketRows, ticketTags] = await Promise.all([
+  const [features, tags, ticketRows, ticketTags, milestones] = await Promise.all([
     fetchAllRows<Feature>((from, to) =>
       supabase
         .from("project_features")
@@ -55,6 +56,15 @@ export default async function ProjectPage({
         .order("tag_id")
         .range(from, to),
     ),
+    fetchAllRows<Milestone>((from, to) =>
+      supabase
+        .from("milestones")
+        .select("*")
+        .eq("project_id", project.id)
+        .order("created_at")
+        .order("id")
+        .range(from, to),
+    ),
   ]);
 
   const tagIds = new Map<string, string[]>();
@@ -67,7 +77,7 @@ export default async function ProjectPage({
 
   const tabParam = typeof query.tab === "string" ? query.tab : "";
   const initialTab: ProjectTab =
-    tabParam === "features" || tabParam === "tickets" ? tabParam : defaultTab(project.phase);
+    tabParam === "roadmap" || tabParam === "features" || tabParam === "tickets" ? tabParam : defaultTab(project.phase);
 
   return (
     <ProjectWorkspace
@@ -77,6 +87,7 @@ export default async function ProjectPage({
       features={features}
       tickets={tickets}
       tags={tags}
+      milestones={milestones}
       initialTab={initialTab}
       initialView={query.view === "list" ? "list" : "board"}
       initialTicketKey={typeof query.ticket === "string" ? query.ticket : null}

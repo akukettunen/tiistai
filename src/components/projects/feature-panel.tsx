@@ -8,7 +8,9 @@ import {
   FEATURE_STAGES,
   byPosition,
   labelOf,
+  openMilestones,
   ticketKey,
+  type FeatureScope,
   type FeatureStage,
   type RichText,
 } from "@/lib/projects";
@@ -28,6 +30,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
     project,
     features,
     tickets,
+    milestones,
     updateFeature,
     deleteFeature,
     createTicket,
@@ -44,6 +47,12 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
   const ownTickets = tickets.filter((t) => t.feature_id === feature.id).sort(byPosition);
   // "planned" is driven by milestones; offer it only when it is already set.
   const stages = FEATURE_STAGES.filter((s) => s.id !== "planned" || feature.stage === "planned");
+
+  // A shipped milestone takes nothing new; it is listed only when it is the current value.
+  const milestoneOptions = [
+    ...milestones.filter((m) => m.id === feature.milestone_id && m.shipped_at !== null),
+    ...openMilestones(milestones),
+  ];
 
   function remove() {
     const note = ownTickets.length
@@ -64,7 +73,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
         <EditableTitle value={feature.title} onSave={(title) => void updateFeature(feature.id, { title })} />
       </div>
 
-      <div className="flex items-center gap-3 px-5 py-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
         <label className="flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">
           Vaihe
           <select
@@ -81,6 +90,42 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
             ))}
           </select>
         </label>
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">
+          Milestone
+          <select
+            className={`${selectClass} max-w-44`}
+            value={feature.milestone_id ?? ""}
+            onChange={(event) => void updateFeature(feature.id, { milestone_id: event.target.value || null })}
+          >
+            <option value="">Ei milestonea</option>
+            {milestoneOptions.map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {feature.milestone_id && (
+          <div
+            className="inline-grid grid-cols-2 gap-1 rounded-lg bg-[#ebebf2] p-0.5"
+            role="group"
+            aria-label="Must vai nice"
+          >
+            {(["must", "nice"] as FeatureScope[]).map((scope) => (
+              <button
+                key={scope}
+                type="button"
+                aria-pressed={feature.scope === scope}
+                onClick={() => void updateFeature(feature.id, { scope })}
+                className={`h-8 rounded-md px-2.5 text-xs font-semibold ${
+                  feature.scope === scope ? "bg-white text-[#29283a] shadow-sm" : "text-[#6e6c7d] hover:text-[#29283a]"
+                }`}
+              >
+                {scope === "must" ? "Must" : "Nice"}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
