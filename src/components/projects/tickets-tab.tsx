@@ -35,7 +35,7 @@ import {
 } from "@/lib/projects";
 import { useProject, type TicketView } from "./project-workspace";
 import { TagChip, TicketCard, TypeIcon } from "./ticket-card";
-import { AddInput, selectClass } from "./ui";
+import { AddTicketButton, selectClass } from "./ui";
 
 export function TicketsTab({
   view,
@@ -199,7 +199,7 @@ export function TicketsTab({
 // ---------------------------------------------------------------------------
 
 function Board({ tickets, filters }: { tickets: Ticket[]; filters: TicketFilters }) {
-  const { project, features, tickets: allTickets, today, createTicket, updateTicket, notify } = useProject();
+  const { project, features, tickets: allTickets, today, newTicket, updateTicket, notify } = useProject();
   const dndId = useId();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
@@ -210,10 +210,9 @@ function Board({ tickets, filters }: { tickets: Ticket[]; filters: TicketFilters
   const grouped = useMemo(() => ticketsByStatus(tickets), [tickets]);
   const active = activeId ? allTickets.find((t) => t.id === activeId) : null;
 
-  async function addTicket(title: string, status: TicketStatus) {
-    const created = await createTicket({ title, status });
-    // Say so when the active filters hide the new ticket; otherwise it looks like the add failed.
-    if (created && filterTickets([created], filters, features).length === 0) {
+  // Say so when the active filters hide the new ticket; otherwise it looks like the add failed.
+  function noteIfHidden(created: Ticket) {
+    if (filterTickets([created], filters, features).length === 0) {
       notify(`${ticketKey(project, created)} luotu. Suodatin piilottaa sen.`);
     }
   }
@@ -259,10 +258,7 @@ function Board({ tickets, filters }: { tickets: Ticket[]; filters: TicketFilters
                       {showAllDone ? "Näytä vain tuoreet" : `Näytä kaikki (+${hidden})`}
                     </button>
                   )}
-                  <AddInput
-                    placeholder="Lisää tiketti…"
-                    onAdd={(title) => void addTicket(title, status.id)}
-                  />
+                  <AddTicketButton onClick={() => newTicket({ status: status.id, onCreated: noteIfHidden })} />
                 </>
               }
             >

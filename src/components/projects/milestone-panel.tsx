@@ -18,6 +18,7 @@ import { MilestoneSummary } from "./milestone-summary";
 import { ShipDialog } from "./ship-dialog";
 import {
   AddInput,
+  AddTicketButton,
   EditableTitle,
   SidePanel,
   dangerButton,
@@ -36,7 +37,7 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
     updateMilestone,
     deleteMilestone,
     unshipMilestone,
-    createTicket,
+    newTicket,
     openMilestone,
     openFeature,
     openTicket,
@@ -195,9 +196,9 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
           </ul>
         )}
         {!shipped && (
-          <AddInput
-            placeholder="Lisää tiketti milestoneen…"
-            onAdd={(title) => void createTicket({ title, status: "todo", milestone_id: milestone.id })}
+          <AddTicketButton
+            label="Tiketti milestoneen"
+            onClick={() => newTicket({ status: "todo", milestone_id: milestone.id })}
           />
         )}
       </section>

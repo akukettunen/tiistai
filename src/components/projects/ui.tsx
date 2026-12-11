@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { TONES, type Tone } from "@/lib/project-colors";
 import { LOGO_SIZE, cropSquare, isValidLogo } from "@/lib/projects";
 
@@ -61,10 +61,12 @@ export function Dialog({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   useEscape(onClose);
   return (
@@ -78,7 +80,9 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="max-h-[calc(100vh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-2xl"
+        className={`max-h-[calc(100vh-2rem)] w-full overflow-y-auto rounded-2xl bg-white shadow-2xl ${
+          wide ? "max-w-3xl" : "max-w-md"
+        }`}
       >
         <div className="flex items-center border-b border-[#f0f0f5] px-5 py-3.5">
           <h2 className="text-base font-semibold text-[#29283a]">{title}</h2>
@@ -367,6 +371,19 @@ export function ProgressBar({ done, total, label }: { done: number; total: numbe
         style={{ width: `${Math.round((done / total) * 100)}%`, backgroundColor: TONES.green.strong }}
       />
     </span>
+  );
+}
+
+/** The "+ Tiketti" button that opens the new-ticket dialog. */
+export function AddTicketButton({ onClick, label = "Tiketti" }: { onClick: () => void; label?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[#6c63ff] hover:bg-[#f3f2ff]"
+    >
+      <Plus size={14} /> {label}
+    </button>
   );
 }
 

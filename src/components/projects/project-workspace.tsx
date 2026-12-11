@@ -14,34 +14,42 @@ import { ArrowLeft, Settings, X } from "lucide-react";
 import { AppTopBar } from "@/components/app-top-bar";
 import {
   PHASES,
+  countdown,
+  countdownLabel,
   errorText,
   fetchAllRows,
   labelOf,
   mergeSaved,
   mirrorsBuilding,
   nextPosition,
+  nowSummary,
   parseTicketKey,
   restoreRow,
   revertPatch,
+  shortDateFi,
   shouldOfferShip,
   ticketKey,
   type Feature,
   type Milestone,
   type Project,
   type ProjectTab,
+  type RichText,
   type Tag,
+  type TagKind,
   type Ticket,
   type TicketStatus,
   type TicketType,
 } from "@/lib/projects";
+import { DEFAULT_AREAS, PHASE_TONE, TONES, milestoneDateTone } from "@/lib/project-colors";
 import { createClient } from "@/lib/supabase/client";
 import { FeaturePanel } from "./feature-panel";
 import { MilestonePanel } from "./milestone-panel";
+import { NewTicketDialog } from "./new-ticket-dialog";
 import { RoadmapTab } from "./roadmap-tab";
 import { ProjectSettings } from "./project-settings";
 import { TicketPanel } from "./ticket-panel";
 import { TicketsTab } from "./tickets-tab";
-import { ProjectLogo } from "./ui";
+import { ProjectLogo, ToneChip } from "./ui";
 
 export type TicketView = "board" | "list";
 export type ToastAction = { label: string; run: () => void };
@@ -54,7 +62,10 @@ export type ProjectContextValue = {
   milestones: Milestone[];
   today: string;
   updateProject(patch: Partial<Project>): Promise<boolean>;
-  createFeature(title: string): Promise<Feature | null>;
+  createFeature(
+    title: string,
+    options?: { milestone_id?: string | null; stage?: "idea" | "shaped" },
+  ): Promise<Feature | null>;
   updateFeature(id: string, patch: Partial<Feature>): Promise<void>;
   deleteFeature(id: string): Promise<void>;
   createTicket(input: {
@@ -63,12 +74,18 @@ export type ProjectContextValue = {
     type?: TicketType;
     feature_id?: string | null;
     milestone_id?: string | null;
+    description?: RichText;
+    tag_ids?: string[];
   }): Promise<Ticket | null>;
+  /** Opens the new-ticket dialog, preset to where it was opened from. */
+  newTicket(preset: NewTicketPreset): void;
   updateTicket(id: string, patch: Partial<Omit<Ticket, "tag_ids">>): Promise<void>;
   deleteTicket(id: string): Promise<void>;
   setTicketTags(id: string, tagIds: string[]): Promise<void>;
-  createTag(name: string, color?: string): Promise<Tag | null>;
-  updateTag(id: string, patch: Partial<Pick<Tag, "name" | "color">>): Promise<boolean>;
+  createTag(name: string, options?: { color?: string; kind?: TagKind }): Promise<Tag | null>;
+  updateTag(id: string, patch: Partial<Pick<Tag, "name" | "color" | "kind">>): Promise<boolean>;
+  /** Adds the default areas the project does not have yet. */
+  addDefaultAreas(): Promise<void>;
   deleteTag(id: string): Promise<void>;
   createMilestone(input: { name: string; target_date: string | null }): Promise<Milestone | null>;
   updateMilestone(
@@ -83,7 +100,17 @@ export type ProjectContextValue = {
   openMilestone(id: string | null): void;
   openTicket(id: string | null): void;
   openFeature(id: string | null): void;
+  selectTab(tab: ProjectTab): void;
   notify(message: string, action?: ToastAction): void;
+};
+
+/** Where a new ticket is being added from: a kanban column, a feature, or a milestone's loose tickets. */
+export type NewTicketPreset = {
+  status?: TicketStatus;
+  feature_id?: string | null;
+  milestone_id?: string | null;
+  /** Called with the ticket once it exists, e.g. to say a filter is hiding it. */
+  onCreated?: (ticket: Ticket) => void;
 };
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
@@ -147,6 +174,7 @@ export function ProjectWorkspace({
     if (!parsed || parsed.key !== initialProject.key) return null;
     return initialTickets.find((t) => t.number === parsed.number)?.id ?? null;
   });
+  const [newTicketPreset, setNewTicketPreset] = useState<NewTicketPreset | null>(null);
   const [toast, setToast] = useState<{ message: string; action?: ToastAction } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -274,7 +302,10 @@ export function ProjectWorkspace({
       return true;
     }
 
-    async function createFeature(title: string) {
+    async function createFeature(
+      title: string,
+      options: { milestone_id?: string | null; stage?: "idea" | "shaped" } = {},
+    ) {
       const clean = title.trim();
       if (!clean) return null;
       const { project, features } = state.current;
@@ -285,6 +316,8 @@ export function ProjectWorkspace({
           project_id: project.id,
           title: clean,
           position: nextPosition(features),
+          ...(options.milestone_id ? { milestone_id: options.milestone_id } : {}),
+          ...(options.stage ? { stage: options.stage } : {}),
         })
         .select()
         .single<Feature>();
@@ -344,6 +377,8 @@ export function ProjectWorkspace({
       type?: TicketType;
       feature_id?: string | null;
       milestone_id?: string | null;
+      description?: RichText;
+      tag_ids?: string[];
     }) {
       const title = input.title.trim();
       if (!title) return null;
@@ -360,6 +395,7 @@ export function ProjectWorkspace({
           ...(input.type ? { type: input.type } : {}),
           ...(input.feature_id ? { feature_id: input.feature_id } : {}),
           ...(input.milestone_id && !input.feature_id ? { milestone_id: input.milestone_id } : {}),
+          ...(input.description ? { description: input.description } : {}),
         })
         .select()
         .single<Omit<Ticket, "tag_ids">>();
@@ -367,7 +403,18 @@ export function ProjectWorkspace({
         notify(error ? errorText(error.message) : "Tiketin luonti epäonnistui.");
         return null;
       }
-      const ticket: Ticket = { ...data, tag_ids: [] };
+      let tagIds = input.tag_ids ?? [];
+      if (tagIds.length > 0) {
+        const { error: tagError } = await supabase
+          .from("ticket_tags")
+          .insert(tagIds.map((tag_id) => ({ ticket_id: data.id, tag_id, owner_id: userId })));
+        if (tagError) {
+          // The ticket exists; only its areas are missing, and they can be set in its panel.
+          tagIds = [];
+          notify("Tiketti luotiin, mutta alueiden tallennus epäonnistui.");
+        }
+      }
+      const ticket: Ticket = { ...data, tag_ids: tagIds };
       setTickets((list) => [...list, ticket]);
       return ticket;
     }
@@ -467,7 +514,7 @@ export function ProjectWorkspace({
       return state.current.tags.some((t) => t.id !== exceptId && t.name.toLowerCase() === lower);
     }
 
-    async function createTag(name: string, color?: string) {
+    async function createTag(name: string, options: { color?: string; kind?: TagKind } = {}) {
       const clean = name.trim();
       if (!clean) return null;
       if (tagNameTaken(clean)) {
@@ -480,7 +527,8 @@ export function ProjectWorkspace({
           owner_id: userId,
           project_id: state.current.project.id,
           name: clean,
-          ...(color ? { color } : {}),
+          ...(options.color ? { color: options.color } : {}),
+          ...(options.kind ? { kind: options.kind } : {}),
         })
         .select()
         .single<Tag>();
@@ -492,7 +540,31 @@ export function ProjectWorkspace({
       return data;
     }
 
-    async function updateTag(id: string, patch: Partial<Pick<Tag, "name" | "color">>) {
+    async function addDefaultAreas() {
+      const have = new Set(state.current.tags.map((t) => t.name.toLowerCase()));
+      const missing = DEFAULT_AREAS.filter((area) => !have.has(area.name.toLowerCase()));
+      if (missing.length === 0) return;
+      const { data, error } = await supabase
+        .from("project_tags")
+        .insert(
+          missing.map((area) => ({
+            owner_id: userId,
+            project_id: state.current.project.id,
+            name: area.name,
+            color: area.color,
+            kind: "area",
+          })),
+        )
+        .select()
+        .returns<Tag[]>();
+      if (error || !data) {
+        notify(error?.message ?? "Alueiden lisäys epäonnistui.");
+        return;
+      }
+      setTags((list) => [...list, ...data].sort((a, b) => a.name.localeCompare(b.name, "fi")));
+    }
+
+    async function updateTag(id: string, patch: Partial<Pick<Tag, "name" | "color" | "kind">>) {
       const previous = state.current.tags.find((t) => t.id === id);
       if (!previous) return false;
       const clean = patch.name === undefined ? patch : { ...patch, name: patch.name.trim() };
@@ -645,6 +717,7 @@ export function ProjectWorkspace({
       createTag,
       updateTag,
       deleteTag,
+      addDefaultAreas,
     };
   }, [supabase, userId, notify]);
 
@@ -659,8 +732,13 @@ export function ProjectWorkspace({
     openTicket,
     openFeature,
     openMilestone,
+    selectTab,
+    newTicket: setNewTicketPreset,
     notify,
   };
+  const now = nowSummary(milestones, features, tickets);
+  const nowLeft = now.milestone ? countdown(now.milestone, today) : null;
+  const nowDateTone = nowLeft ? milestoneDateTone(nowLeft) : null;
 
 
   return (
@@ -685,9 +763,55 @@ export function ProjectWorkspace({
             <span className="rounded bg-[#f2f2f7] px-1.5 py-px font-mono text-[11px] font-semibold text-[#6e6c7d]">
               {project.key}
             </span>
-            <span className="rounded-full bg-[#eeedff] px-2 py-0.5 text-[11px] font-semibold text-[#5b52e6]">
-              {labelOf(PHASES, project.phase)}
-            </span>
+            <ToneChip tone={PHASE_TONE[project.phase]}>{labelOf(PHASES, project.phase)}</ToneChip>
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-xs text-[#6e6c7d]">
+              <span className="font-semibold text-[#8b8998]">Nyt:</span>
+              {now.milestone && now.progress ? (
+                <button
+                  type="button"
+                  onClick={() => openMilestone(now.milestone!.id)}
+                  className="rounded px-1 py-0.5 text-left hover:bg-[#f2f2f6]"
+                >
+                  <span className="font-semibold text-[#29283a]">{now.milestone.name}</span>
+                  {now.milestone.target_date && (
+                    <span
+                      className={nowDateTone ? "font-semibold" : ""}
+                      style={nowDateTone ? { color: TONES[nowDateTone].text } : undefined}
+                    >
+                      {" · "}
+                      {[shortDateFi(now.milestone.target_date), nowLeft ? countdownLabel(nowLeft) : ""]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                  <span className="tabular-nums">
+                    {" · "}Must {now.progress.must.done}/{now.progress.must.total}
+                  </span>
+                </button>
+              ) : (
+                <span>Ei milestonea</span>
+              )}
+              {now.inProgress > 0 && (
+                <button
+                  type="button"
+                  onClick={() => selectTab("tickets")}
+                  className="rounded px-1 py-0.5 font-semibold tabular-nums hover:bg-[#f2f2f6]"
+                  style={{ color: TONES.violet.text }}
+                >
+                  {now.inProgress} työn alla
+                </button>
+              )}
+              {now.triage > 0 && (
+                <button
+                  type="button"
+                  onClick={() => selectTab("tickets")}
+                  className="rounded px-1 py-0.5 font-semibold tabular-nums hover:bg-[#f2f2f6]"
+                  style={{ color: TONES.amber.text }}
+                >
+                  {now.triage} triagessa
+                </button>
+              )}
+            </p>
             <button
               className="ml-auto rounded-lg p-1.5 text-[#6e6c7d] hover:bg-[#f2f2f6]"
               onClick={() => setSettingsOpen(true)}
@@ -733,6 +857,11 @@ export function ProjectWorkspace({
         )}
 
         {settingsOpen && <ProjectSettings onClose={() => setSettingsOpen(false)} />}
+
+        {/* After the panels, so the dialog sits on top of the one it was opened from. */}
+        {newTicketPreset && (
+          <NewTicketDialog preset={newTicketPreset} onClose={() => setNewTicketPreset(null)} />
+        )}
 
         {toast && (
           <div

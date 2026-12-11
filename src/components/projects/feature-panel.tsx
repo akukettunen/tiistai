@@ -17,7 +17,7 @@ import {
 } from "@/lib/projects";
 import { useProject } from "./project-workspace";
 import {
-  AddInput,
+  AddTicketButton,
   EditableTitle,
   SidePanel,
   dangerButton,
@@ -34,7 +34,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
     milestones,
     updateFeature,
     deleteFeature,
-    createTicket,
+    newTicket,
     openTicket,
     openFeature,
   } = useProject();
@@ -172,10 +172,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
             tiketti tai feature.
           </p>
         ) : (
-          <AddInput
-            placeholder="Lisää tiketti…"
-            onAdd={(title) => void createTicket({ title, feature_id: feature.id })}
-          />
+          <AddTicketButton onClick={() => newTicket({ feature_id: feature.id })} />
         )}
       </section>
 
