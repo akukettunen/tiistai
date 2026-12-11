@@ -4,7 +4,7 @@ import type { JSONContent } from "@tiptap/react";
 import { useState, type ReactNode } from "react";
 import { Ban, ExternalLink, Trash2 } from "lucide-react";
 import { DocEditor } from "@/components/doc-editor";
-import { GUIDE } from "@/lib/project-guide";
+import { GUIDE, TICKET_DIALOG_GUIDE } from "@/lib/project-guide";
 import { STATUS_TONE } from "@/lib/project-colors";
 import {
   ALL_STATUSES,
@@ -124,6 +124,11 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
     >
       <div className="px-3 pt-3">
         <EditableTitle value={ticket.title} onSave={(title) => void updateTicket(ticket.id, { title })} />
+        {/* The same advice as in the new-ticket dialog, where the title is first written. */}
+        <Hint className="px-2 pt-1">
+          {TICKET_DIALOG_GUIDE.title} Esim. &quot;{TICKET_DIALOG_GUIDE.examples[0].good}&quot;, ei &quot;
+          {TICKET_DIALOG_GUIDE.examples[0].bad}&quot;.
+        </Hint>
       </div>
 
       <dl className="divide-y divide-[#f0f0f5] px-5 py-2">
