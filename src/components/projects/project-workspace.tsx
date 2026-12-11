@@ -43,9 +43,10 @@ import {
 import { DEFAULT_AREAS, PHASE_TONE, TONES, milestoneDateTone } from "@/lib/project-colors";
 import { createClient } from "@/lib/supabase/client";
 import { FeaturePanel } from "./feature-panel";
+import { GuideButton, useGuide } from "./guide-card";
 import { MilestonePanel } from "./milestone-panel";
 import { NewTicketDialog } from "./new-ticket-dialog";
-import { RoadmapTab } from "./roadmap-tab";
+import { PlanTab } from "./plan-tab";
 import { ProjectSettings } from "./project-settings";
 import { TicketPanel } from "./ticket-panel";
 import { TicketsTab } from "./tickets-tab";
@@ -736,6 +737,8 @@ export function ProjectWorkspace({
     newTicket: setNewTicketPreset,
     notify,
   };
+  // Each tab shows its own guide card; this is the button that brings it back.
+  const guide = useGuide(tab === "plan" ? "plan" : "tickets");
   const now = nowSummary(milestones, features, tickets);
   const nowLeft = now.milestone ? countdown(now.milestone, today) : null;
   const nowDateTone = nowLeft ? milestoneDateTone(nowLeft) : null;
@@ -812,8 +815,11 @@ export function ProjectWorkspace({
                 </button>
               )}
             </p>
+            <span className="ml-auto">
+              <GuideButton open={guide.open} onToggle={guide.toggle} />
+            </span>
             <button
-              className="ml-auto rounded-lg p-1.5 text-[#6e6c7d] hover:bg-[#f2f2f6]"
+              className="rounded-lg p-1.5 text-[#6e6c7d] hover:bg-[#f2f2f6]"
               onClick={() => setSettingsOpen(true)}
               aria-label="Projektin asetukset"
             >
@@ -839,7 +845,7 @@ export function ProjectWorkspace({
         </div>
 
         <main className="min-h-0 flex-1 overflow-auto">
-          {tab === "plan" ? <RoadmapTab /> : <TicketsTab view={view} onViewChange={selectView} />}
+          {tab === "plan" ? <PlanTab /> : <TicketsTab view={view} onViewChange={selectView} />}
         </main>
 
         {/* Panels stack in this order: a feature opened from a milestone sits on top of it. */}
