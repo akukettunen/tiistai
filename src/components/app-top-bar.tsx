@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 const TABS = [
   { href: "/", label: "Etusivu" },
   { href: "/board", label: "Tiistai" },
+  { href: "/projects", label: "Projektit" },
   // { href: "/putkiajo", label: "PutkiAjo" },
 ];
 

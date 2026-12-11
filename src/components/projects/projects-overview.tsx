@@ -1,0 +1,285 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useMemo, useState, type FormEvent } from "react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { AppTopBar } from "@/components/app-top-bar";
+import {
+  PHASES,
+  isValidProjectKey,
+  nextPosition,
+  normalizeProjectKey,
+  suggestProjectKey,
+  type Project,
+  type ProjectPhase,
+} from "@/lib/projects";
+import { createClient } from "@/lib/supabase/client";
+import {
+  ColorPicker,
+  Dialog,
+  Field,
+  PROJECT_COLORS,
+  dangerButton,
+  ghostButton,
+  inputClass,
+  primaryButton,
+  selectClass,
+} from "./ui";
+
+export type ProjectCounts = { features: number; openBugs: number; triage: number };
+
+export function ProjectsOverview({
+  userId,
+  projects: initialProjects,
+  counts,
+  loadError,
+}: {
+  userId: string;
+  projects: Project[];
+  counts: Record<string, ProjectCounts>;
+  loadError: string | null;
+}) {
+  const supabase = useMemo(() => createClient(), []);
+  const [projects, setProjects] = useState(initialProjects);
+  const [creating, setCreating] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [error, setError] = useState<string | null>(loadError);
+
+  const active = projects.filter((p) => !p.archived_at);
+  const archived = projects.filter((p) => p.archived_at);
+
+  async function restore(project: Project) {
+    const { error: dbError } = await supabase
+      .from("projects")
+      .update({ archived_at: null })
+      .eq("id", project.id);
+    if (dbError) return setError(dbError.message);
+    setProjects((list) => list.map((p) => (p.id === project.id ? { ...p, archived_at: null } : p)));
+  }
+
+  async function remove(project: Project) {
+    const ok = window.confirm(
+      `Poistetaanko projekti "${project.name}" pysyvästi? Myös sen featuret, tiketit ja tagit poistetaan. Tätä ei voi perua.`,
+    );
+    if (!ok) return;
+    const { error: dbError } = await supabase.from("projects").delete().eq("id", project.id);
+    if (dbError) return setError(dbError.message);
+    setProjects((list) => list.filter((p) => p.id !== project.id));
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#f7f7fb] text-[#29283a]">
+      <AppTopBar />
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-7 md:px-7">
+        <header className="mb-5 flex items-center gap-3">
+          <h1 className="text-2xl font-semibold">Projektit</h1>
+          <button className={`${primaryButton} ml-auto`} onClick={() => setCreating(true)}>
+            <Plus size={16} /> Uusi projekti
+          </button>
+        </header>
+
+        {error && (
+          <p role="alert" className="mb-4 rounded-lg bg-[#fdecee] px-3 py-2 text-sm text-[#c62f3a]">
+            {error}
+          </p>
+        )}
+
+        {active.length === 0 && !error && (
+          <div className="rounded-2xl border border-dashed border-[#d9d8e3] bg-white px-6 py-12 text-center">
+            <p className="text-sm text-[#6e6c7d]">
+              Ei vielä projekteja. Luo ensimmäinen appisi tai tuotteesi.
+            </p>
+          </div>
+        )}
+
+        {PHASES.map((phase) => {
+          const rows = active.filter((p) => p.phase === phase.id);
+          if (rows.length === 0) return null;
+          return (
+            <section key={phase.id} className="mb-6">
+              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#8b8998]">
+                {phase.label}
+              </h2>
+              <ul className="overflow-hidden rounded-2xl border border-[#e5e5ec] bg-white">
+                {rows.map((project) => (
+                  <li key={project.id} className="border-b border-[#f0f0f5] last:border-b-0">
+                    <Link
+                      href={`/projects/${project.key}`}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 hover:bg-[#fafafd]"
+                    >
+                      <span
+                        className="size-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: project.color }}
+                      />
+                      <span className="font-semibold">{project.name}</span>
+                      <span className="rounded bg-[#f2f2f7] px-1.5 py-px font-mono text-[11px] font-semibold text-[#6e6c7d]">
+                        {project.key}
+                      </span>
+                      <CountsLine counts={counts[project.id]} />
+                      <ChevronRight size={16} className="text-[#9997a5]" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+
+        {archived.length > 0 && (
+          <section className="mt-8">
+            <button
+              className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-[#8b8998] hover:text-[#29283a]"
+              onClick={() => setShowArchived((v) => !v)}
+              aria-expanded={showArchived}
+            >
+              {showArchived ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              Arkistoidut ({archived.length})
+            </button>
+            {showArchived && (
+              <ul className="mt-2 overflow-hidden rounded-2xl border border-[#e5e5ec] bg-white">
+                {archived.map((project) => (
+                  <li
+                    key={project.id}
+                    className="flex flex-wrap items-center gap-2 border-b border-[#f0f0f5] px-4 py-2.5 last:border-b-0"
+                  >
+                    <span className="font-semibold text-[#6e6c7d]">{project.name}</span>
+                    <span className="font-mono text-[11px] text-[#9997a5]">{project.key}</span>
+                    <span className="ml-auto flex gap-1">
+                      <button className={ghostButton} onClick={() => void restore(project)}>
+                        Palauta
+                      </button>
+                      <button className={dangerButton} onClick={() => void remove(project)}>
+                        Poista pysyvästi
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </main>
+
+      {creating && (
+        <CreateProjectDialog
+          userId={userId}
+          position={nextPosition(projects)}
+          onClose={() => setCreating(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function CountsLine({ counts }: { counts: ProjectCounts | undefined }) {
+  const parts = [
+    counts?.features ? `${counts.features} featurea` : null,
+    counts?.openBugs ? `${counts.openBugs} bugia` : null,
+    counts?.triage ? `${counts.triage} triagessa` : null,
+  ].filter(Boolean);
+  return (
+    <span className="ml-auto text-xs text-[#6e6c7d]">{parts.join(" · ")}</span>
+  );
+}
+
+function CreateProjectDialog({
+  userId,
+  position,
+  onClose,
+}: {
+  userId: string;
+  position: number;
+  onClose: () => void;
+}) {
+  const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
+  const [name, setName] = useState("");
+  // null until the user edits the key; then it stops following the name.
+  const [keyInput, setKeyInput] = useState<string | null>(null);
+  const [color, setColor] = useState(PROJECT_COLORS[0]);
+  const [phase, setPhase] = useState<ProjectPhase>("idea");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const key = keyInput ?? suggestProjectKey(name);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const cleanName = name.trim();
+    const cleanKey = normalizeProjectKey(key);
+    if (!cleanName) return setError("Anna projektille nimi.");
+    if (!isValidProjectKey(cleanKey)) return setError("Avaimen pitää olla 2–5 kirjainta (A–Z).");
+
+    setSaving(true);
+    setError(null);
+    const { error: dbError } = await supabase.from("projects").insert({
+      owner_id: userId,
+      name: cleanName,
+      key: cleanKey,
+      color,
+      phase,
+      position,
+    });
+    if (dbError) {
+      setSaving(false);
+      return setError(dbError.code === "23505" ? "Avain on jo käytössä." : dbError.message);
+    }
+    router.push(`/projects/${cleanKey}`);
+  }
+
+  return (
+    <Dialog title="Uusi projekti" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Nimi">
+          <input
+            className={inputClass}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={120}
+            autoFocus
+          />
+        </Field>
+        <Field label="Avain (tikettien etuliite, esim. TII-42). Ei voi muuttaa myöhemmin.">
+          <input
+            className={`${inputClass} font-mono uppercase`}
+            value={key}
+            onChange={(event) => setKeyInput(event.target.value)}
+            maxLength={7}
+            aria-label="Avain"
+          />
+        </Field>
+        <Field label="Vaihe">
+          <select
+            className={`${selectClass} w-full`}
+            value={phase}
+            onChange={(event) => setPhase(event.target.value as ProjectPhase)}
+          >
+            {PHASES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div>
+          <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Väri</span>
+          <ColorPicker value={color} onChange={setColor} />
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-[#c62f3a]">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className={ghostButton} onClick={onClose}>
+            Peruuta
+          </button>
+          <button type="submit" className={primaryButton} disabled={saving}>
+            Luo projekti
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
