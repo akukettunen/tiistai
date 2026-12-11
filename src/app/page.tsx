@@ -7,7 +7,7 @@ import {
   type FrontGroup,
   type FrontItem,
 } from "@/components/front-page/types";
-import { FRONT_TICKET_FIELDS, ticketColumn, type FrontTicket } from "@/lib/front-tickets";
+import { FRONT_TICKET_FIELDS, plannedTicketFilter, ticketColumn, type FrontTicket } from "@/lib/front-tickets";
 import { todayIso, weekStart, type PlanningColumn } from "@/lib/planning";
 import { createClient } from "@/lib/supabase/server";
 
@@ -38,6 +38,7 @@ export default async function Home() {
       .not("planned_week", "is", null)
       .lte("planned_week", weekStart(today))
       .neq("status", "cancelled")
+      .or(plannedTicketFilter(weekStart(today)))
       .neq("project.phase", "on_hold")
       .is("project.archived_at", null)
       .order("position")

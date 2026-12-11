@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isTicketDone,
+  plannedTicketFilter,
   ticketBadge,
   ticketColumn,
   ticketCountsTowardWeek,
@@ -161,5 +162,11 @@ describe("ticketPlan", () => {
   it("is other for a plan outside this week", () => {
     expect(ticketPlan(ticket({ planned_week: LAST_MONDAY }), TODAY)).toBe("other");
     expect(ticketPlan(ticket({ planned_week: NEXT_MONDAY, planned_day: "2026-12-15" }), TODAY)).toBe("other");
+  });
+});
+
+describe("plannedTicketFilter", () => {
+  it("keeps this week's tickets and older unfinished ones, so finished history is never loaded", () => {
+    expect(plannedTicketFilter(MONDAY)).toBe("planned_week.eq.2026-12-07,status.neq.done");
   });
 });
