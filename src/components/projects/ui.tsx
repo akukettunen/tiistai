@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { TONES, type Tone } from "@/lib/project-colors";
 import { LOGO_SIZE, cropSquare, isValidLogo } from "@/lib/projects";
 
 export const inputClass =
@@ -253,34 +254,125 @@ export function EditableTitle({
   );
 }
 
-/** Single-line "add" input: Enter submits a non-empty value and clears. */
+/**
+ * Single-line "add" input: Enter submits a non-empty value and clears.
+ * `hint` says what a good one looks like; it shows only while the input has
+ * focus, because these inputs repeat on a page.
+ */
 export function AddInput({
   placeholder,
   onAdd,
   className = "",
+  hint,
 }: {
   placeholder: string;
   onAdd: (value: string) => void;
   className?: string;
+  hint?: string;
 }) {
   const [value, setValue] = useState("");
+  const [focused, setFocused] = useState(false);
+  const hintId = useId();
   return (
-    <input
-      className={`${inputClass} ${className}`}
-      placeholder={placeholder}
-      aria-label={placeholder}
-      value={value}
-      maxLength={240}
-      onChange={(event) => setValue(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter") return;
-        const clean = value.trim();
-        if (!clean) return;
-        onAdd(clean);
-        setValue("");
-      }}
+    <div className={className}>
+      <input
+        className={inputClass}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        aria-describedby={hint && focused ? hintId : undefined}
+        value={value}
+        maxLength={240}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter") return;
+          const clean = value.trim();
+          if (!clean) return;
+          onAdd(clean);
+          setValue("");
+        }}
+      />
+      {hint && focused && (
+        <p id={hintId} className="mt-1 px-1 text-xs leading-4 text-[#8b8998]">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Colour: one tone per meaning (see src/lib/project-colors.ts)
+// ---------------------------------------------------------------------------
+
+/** A small label in a tone. `solid` fills it with the strong colour; `outline` keeps it white. */
+export function ToneChip({
+  tone,
+  children,
+  solid = false,
+  outline = false,
+  title,
+}: {
+  tone: Tone;
+  children: ReactNode;
+  solid?: boolean;
+  outline?: boolean;
+  title?: string;
+}) {
+  const colors = TONES[tone];
+  const style = solid
+    ? { backgroundColor: colors.strong, color: "#ffffff" }
+    : outline
+      ? { color: colors.text, boxShadow: `inset 0 0 0 1px ${colors.strong}55` }
+      : { backgroundColor: colors.tint, color: colors.text };
+  return (
+    <span
+      title={title}
+      className="inline-flex shrink-0 items-center rounded px-1.5 py-px text-[11px] font-semibold leading-4"
+      style={style}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** A coloured dot that still says what it means to a screen reader. */
+export function ToneDot({ tone, label }: { tone: Tone; label: string }) {
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className="inline-block size-2 shrink-0 rounded-full"
+      style={{ backgroundColor: TONES[tone].strong }}
     />
   );
+}
+
+/** Done out of total as a thin bar: green on grey. Nothing when there is nothing to count. */
+export function ProgressBar({ done, total, label }: { done: number; total: number; label: string }) {
+  if (total === 0) return null;
+  return (
+    <span
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={done}
+      className="inline-block h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-[#e4e3eb] align-middle"
+    >
+      <span
+        className="block h-full rounded-full"
+        style={{ width: `${Math.round((done / total) * 100)}%`, backgroundColor: TONES.green.strong }}
+      />
+    </span>
+  );
+}
+
+/** Small grey guidance text beside an input or above an empty description. */
+export function Hint({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <p className={`text-xs leading-4 text-[#8b8998] ${className}`}>{children}</p>;
 }
 
 // ---------------------------------------------------------------------------

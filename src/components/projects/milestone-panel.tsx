@@ -14,7 +14,7 @@ import {
   type ChecklistItem,
 } from "@/lib/projects";
 import { useProject } from "./project-workspace";
-import { MilestoneSummary } from "./roadmap-tab";
+import { MilestoneSummary } from "./milestone-summary";
 import { ShipDialog } from "./ship-dialog";
 import {
   AddInput,
