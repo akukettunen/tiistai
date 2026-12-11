@@ -16,6 +16,7 @@ import {
   type ItemRow,
 } from "@/lib/mcp/common";
 import { registerPlanningTools } from "@/lib/mcp/planning-tools";
+import { registerProjectTools } from "@/lib/mcp/project-tools";
 import { weekStart } from "@/lib/planning";
 
 const statusInput = z
@@ -461,4 +462,5 @@ export function registerTiistaiTools(server: McpServer, ownerId: string) {
   );
 
   registerPlanningTools(server, ownerId);
+  registerProjectTools(server, ownerId);
 }
