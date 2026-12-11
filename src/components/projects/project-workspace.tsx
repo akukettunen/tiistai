@@ -31,6 +31,7 @@ import { createClient } from "@/lib/supabase/client";
 import { FeaturePanel } from "./feature-panel";
 import { FeaturesTab } from "./features-tab";
 import { ProjectSettings } from "./project-settings";
+import { TicketsTab } from "./tickets-tab";
 
 export type TicketView = "board" | "list";
 export type ToastAction = { label: string; run: () => void };
@@ -418,8 +419,6 @@ export function ProjectWorkspace({
   };
 
   // Used by the tabs added in later tasks.
-  void view;
-  void selectView;
   void openTicketId;
 
   return (
@@ -477,7 +476,7 @@ export function ProjectWorkspace({
           {tab === "features" ? (
             <FeaturesTab />
           ) : (
-            <p className="p-7 text-sm text-[#6e6c7d]">Tiketit tulevat tähän.</p>
+            <TicketsTab view={view} onViewChange={selectView} />
           )}
         </main>
 
