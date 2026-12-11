@@ -2,7 +2,13 @@
 // and "Tänään" only, and these rules are all Etusivu knows about them.
 
 import { isoWeekNumber, weekStart } from "@/lib/planning";
-import { shortDateFi, type TicketPriority, type TicketStatus, type TicketType } from "@/lib/projects";
+import {
+  shortDateFi,
+  type ChecklistItem,
+  type TicketPriority,
+  type TicketStatus,
+  type TicketType,
+} from "@/lib/projects";
 
 export type FrontTicket = {
   id: string;
@@ -15,11 +21,12 @@ export type FrontTicket = {
   planned_week: string | null;
   planned_day: string | null;
   position: number;
+  checklist: ChecklistItem[];
   project: { key: string; name: string; color: string };
 };
 
 export const FRONT_TICKET_FIELDS =
-  "id, project_id, number, title, status, type, priority, planned_week, planned_day, position, project:projects!inner(key, name, color)";
+  "id, project_id, number, title, status, type, priority, planned_week, planned_day, position, checklist, project:projects!inner(key, name, color)";
 
 export type TicketColumn = "week" | "today";
 type Planned = Pick<FrontTicket, "status" | "planned_week" | "planned_day">;

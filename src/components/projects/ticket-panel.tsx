@@ -23,6 +23,7 @@ import {
 import { ticketPlan, ticketPlanPatch } from "@/lib/front-tickets";
 import { weekStart } from "@/lib/planning";
 import { Breadcrumb, type Crumb } from "./breadcrumb";
+import { Checklist, ChecklistCount } from "./checklist";
 import { useProject } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
 import {
@@ -254,8 +255,11 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
             />
           </div>
         </Row>
+        <Row label="Alue">
+          <TagPicker kind="area" selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />
+        </Row>
         <Row label="Tagit">
-          <TagPicker selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />
+          <TagPicker kind="label" selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />
         </Row>
         <Row label="Branch">
           <TextField
@@ -289,6 +293,13 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
           </div>
         </Row>
       </dl>
+
+      <section className="border-t border-[#f0f0f5] px-5 py-4">
+        <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">
+          Tehtävät <ChecklistCount items={ticket.checklist} />
+        </h3>
+        <Checklist items={ticket.checklist} onChange={(checklist) => void updateTicket(ticket.id, { checklist })} />
+      </section>
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>

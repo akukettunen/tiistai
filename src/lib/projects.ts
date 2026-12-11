@@ -164,11 +164,11 @@ export const TICKET_TYPES: { id: TicketType; label: string }[] = [
   { id: "chore", label: "Chore" },
 ];
 
-export const PRIORITIES: { id: TicketPriority; label: string; color: string }[] = [
-  { id: "low", label: "Matala", color: "#a8a6b5" },
-  { id: "medium", label: "Normaali", color: "#6c63ff" },
-  { id: "high", label: "Korkea", color: "#f59e0b" },
-  { id: "urgent", label: "Kiireellinen", color: "#e5484d" },
+export const PRIORITIES: { id: TicketPriority; label: string }[] = [
+  { id: "low", label: "Matala" },
+  { id: "medium", label: "Normaali" },
+  { id: "high", label: "Korkea" },
+  { id: "urgent", label: "Kiireellinen" },
 ];
 
 export function labelOf<T extends string>(list: { id: T; label: string }[], id: T): string {

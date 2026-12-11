@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Rocket, Trash2, Undo2, X } from "lucide-react";
+import { Rocket, Trash2, Undo2 } from "lucide-react";
 import { helsinkiDate } from "@/lib/planning";
 import { GUIDE } from "@/lib/project-guide";
 import { STAGE_TONE, STATUS_TONE } from "@/lib/project-colors";
@@ -16,11 +16,11 @@ import {
   type ChecklistItem,
 } from "@/lib/projects";
 import { Breadcrumb } from "./breadcrumb";
+import { Checklist } from "./checklist";
 import { useProject } from "./project-workspace";
 import { MilestoneSummary } from "./milestone-summary";
 import { ShipDialog } from "./ship-dialog";
 import {
-  AddInput,
   AddTicketButton,
   EditableTitle,
   Hint,
@@ -240,54 +240,5 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
 
       {shipping && <ShipDialog milestoneId={milestone.id} onClose={() => setShipping(false)} />}
     </SidePanel>
-  );
-}
-
-function Checklist({
-  items,
-  readOnly,
-  onChange,
-}: {
-  items: ChecklistItem[];
-  readOnly: boolean;
-  onChange: (items: ChecklistItem[]) => void;
-}) {
-  return (
-    <div>
-      {items.length === 0 && readOnly && <p className="text-sm text-[#8b8998]">Ei kohtia.</p>}
-      <ul className="space-y-1">
-        {items.map((item, index) => (
-          <li key={index} className="group flex items-center gap-2">
-            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-1 py-1 text-sm hover:bg-[#fafafd]">
-              <input
-                type="checkbox"
-                className="size-4 accent-[#6c63ff]"
-                checked={item.done}
-                disabled={readOnly}
-                onChange={() => onChange(items.map((it, i) => (i === index ? { ...it, done: !it.done } : it)))}
-              />
-              <span className={`min-w-0 flex-1 ${item.done ? "text-[#9997a5] line-through" : ""}`}>{item.text}</span>
-            </label>
-            {!readOnly && (
-              <button
-                type="button"
-                aria-label={`Poista kohta: ${item.text}`}
-                className="rounded p-1 text-[#a8a6b5] hover:bg-[#f2f2f6] hover:text-[#c62f3a]"
-                onClick={() => onChange(items.filter((_, i) => i !== index))}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {!readOnly && (
-        <AddInput
-          className="mt-2"
-          placeholder="Lisää kohta…"
-          onAdd={(text) => onChange([...items, { text, done: false }])}
-        />
-      )}
-    </div>
   );
 }

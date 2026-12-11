@@ -106,7 +106,7 @@ export const PAGE_GUIDE: Record<
     title: "Mitä sarakkeet tarkoittavat?",
     body: [
       "Tiketti kulkee vasemmalta oikealle. Uusi tiketti ilman featurea päätyy Triageen, josta päätät sen kohtalon.",
-      "Alue kertoo, mihin tuotteen osaan tiketti koskee (esim. Frontend, MCP). Tagit ovat vapaita merkintöjä.",
+      "Alue kertoo, mitä tuotteen osaa tiketti koskee (esim. Frontend, MCP). Tagit ovat vapaita merkintöjä.",
       "Kun suunnittelet tiketin päivälle tai viikolle, se näkyy myös Etusivulla.",
     ],
     legend: [

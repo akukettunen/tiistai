@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { X } from "lucide-react";
-import { PHASES, type ProjectPhase } from "@/lib/projects";
+import { DEFAULT_AREAS } from "@/lib/project-colors";
+import { PHASES, tagsOfKind, type ProjectPhase } from "@/lib/projects";
 import { useProject } from "./project-workspace";
 import {
   ColorPicker,
@@ -18,7 +19,8 @@ import {
 } from "./ui";
 
 export function ProjectSettings({ onClose }: { onClose: () => void }) {
-  const { project, updateProject } = useProject();
+  const { project, tags, updateProject, addDefaultAreas } = useProject();
+  const hasAreas = tagsOfKind(tags, "area").length > 0;
   const router = useRouter();
   const [name, setName] = useState(project.name);
   const [color, setColor] = useState(project.color);
@@ -148,6 +150,16 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
+        {!hasAreas && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#f7f7fb] px-3 py-2 text-sm text-[#4a4858]">
+            <span className="min-w-0 flex-1">
+              Projektilla ei ole alueita. Alue kertoo, mihin tuotteen osaan tiketti osuu.
+            </span>
+            <button type="button" className={ghostButton} onClick={() => void addDefaultAreas()}>
+              Lisää oletusalueet ({DEFAULT_AREAS.map((area) => area.name).join(", ")})
+            </button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-sm text-[#c62f3a]">
             {error}

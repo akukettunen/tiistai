@@ -2,6 +2,7 @@
 
 import { useDraggable } from "@dnd-kit/core";
 import { Check } from "lucide-react";
+import { ChecklistCount } from "@/components/projects/checklist";
 import { isTicketDone, ticketLabel, type FrontTicket } from "@/lib/front-tickets";
 
 /** Drag id of a ticket card; item cards use the bare item id. */
@@ -63,6 +64,7 @@ export function TicketCard({ ticket, busy, badge, onToggle, dragging = false }: 
           {ticket.type === "bug" && (
             <span className="rounded border border-[#e2445c] px-1.5 py-px font-semibold text-[#e2445c]">Bugi</span>
           )}
+          <ChecklistCount items={ticket.checklist} />
           {badge && (
             <span
               className={`rounded px-1.5 py-px font-semibold ${

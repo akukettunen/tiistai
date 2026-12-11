@@ -38,7 +38,8 @@ import {
 import { GuideCard, useGuide } from "./guide-card";
 import { MilestoneSummary } from "./milestone-summary";
 import { useProject } from "./project-workspace";
-import { TagChip, TypeIcon } from "./ticket-card";
+import { ChecklistCount } from "./checklist";
+import { AreaChip, TypeIcon } from "./ticket-card";
 import { AddInput, AddTicketButton, Hint, ProgressBar, ToneChip, ToneDot, inputClass, primaryButton } from "./ui";
 import { useLocalStorage } from "./use-local-storage";
 
@@ -396,7 +397,7 @@ function FeatureRow({
         </button>
         <span className="hidden shrink-0 items-center gap-1 sm:flex">
           {areas.map((tag) => (
-            <TagChip key={tag.id} name={tag.name} color={tag.color} />
+            <AreaChip key={tag.id} name={tag.name} color={tag.color} />
           ))}
         </span>
         {showStage && <ToneChip tone={STAGE_TONE[feature.stage]}>{labelOf(FEATURE_STAGES, feature.stage)}</ToneChip>}
@@ -453,6 +454,7 @@ function TicketRow({ ticket }: { ticket: Ticket }) {
       >
         {ticket.title}
       </button>
+      <ChecklistCount items={ticket.checklist} />
       <select
         aria-label={`Tila: ${ticketKey(project, ticket)}`}
         value={ticket.status}

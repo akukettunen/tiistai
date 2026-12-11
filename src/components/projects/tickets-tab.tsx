@@ -13,6 +13,8 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { Columns3, List, Search, X } from "lucide-react";
+import { STATUS_MEANING } from "@/lib/project-guide";
+import { PRIORITY_TONE, STATUS_TONE, TONES } from "@/lib/project-colors";
 import {
   ALL_STATUSES,
   BOARD_STATUSES,
@@ -25,17 +27,21 @@ import {
   labelOf,
   nextPosition,
   openMilestones,
+  tagsOfKind,
   ticketKey,
   ticketsByStatus,
+  type Tag,
   type Ticket,
   type TicketFilters,
   type TicketPriority,
   type TicketStatus,
   type TicketType,
 } from "@/lib/projects";
+import { ChecklistCount } from "./checklist";
+import { GuideCard, useGuide } from "./guide-card";
 import { useProject, type TicketView } from "./project-workspace";
-import { TagChip, TicketCard, TypeIcon } from "./ticket-card";
-import { AddTicketButton, selectClass } from "./ui";
+import { AreaChip, TagChip, TicketCard, TypeIcon } from "./ticket-card";
+import { AddTicketButton, ToneChip, ToneDot, selectClass } from "./ui";
 
 export function TicketsTab({
   view,
@@ -45,6 +51,7 @@ export function TicketsTab({
   onViewChange: (view: TicketView) => void;
 }) {
   const { tickets, features, tags, milestones } = useProject();
+  const guide = useGuide("tickets");
   const [filters, setFilters] = useState<TicketFilters>(EMPTY_FILTERS);
   const filtered = useMemo(() => filterTickets(tickets, filters, features), [tickets, filters, features]);
 
@@ -57,8 +64,37 @@ export function TicketsTab({
     }));
   }
 
+  function chipRow(label: string, list: Tag[], Chip: typeof TagChip) {
+    if (list.length === 0) return null;
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pt-2 md:px-7" role="group" aria-label={label}>
+        <span className="w-12 text-[11px] font-semibold text-[#8b8998]">{label}</span>
+        {list.map((tag) => {
+          const active = filters.tagIds.includes(tag.id);
+          return (
+            <button
+              key={tag.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => toggleTag(tag.id)}
+              className={`rounded-full ${active ? "ring-2 ring-[#6c63ff]" : "opacity-70 hover:opacity-100"}`}
+            >
+              <Chip name={tag.name} color={tag.color} />
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
+      {/* The project header's Ohje button reopens it. */}
+      {guide.open && (
+        <div className="shrink-0 px-4 pt-4 md:px-7">
+          <GuideCard page="tickets" onClose={guide.toggle} />
+        </div>
+      )}
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-4 md:px-7">
         <div className="relative min-w-40 flex-1 sm:max-w-64">
           <Search
@@ -168,24 +204,8 @@ export function TicketsTab({
         </div>
       </div>
 
-      {tags.length > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pt-2 md:px-7" aria-label="Tagit">
-          {tags.map((tag) => {
-            const active = filters.tagIds.includes(tag.id);
-            return (
-              <button
-                key={tag.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => toggleTag(tag.id)}
-                className={`rounded-full ${active ? "ring-2 ring-[#6c63ff]" : "opacity-70 hover:opacity-100"}`}
-              >
-                <TagChip name={tag.name} color={tag.color} />
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {chipRow("Alueet", tagsOfKind(tags, "area"), AreaChip)}
+      {chipRow("Tagit", tagsOfKind(tags, "label"), TagChip)}
 
       <div className="min-h-0 flex-1">
         {view === "board" ? <Board tickets={filtered} filters={filters} /> : <TicketList tickets={filtered} />}
@@ -296,7 +316,8 @@ function Column({
         isOver ? "border-[#6c63ff] bg-[#f3f2ff]" : "border-[#e5e5ec] bg-[#efeff4]"
       }`}
     >
-      <header className="mb-2 flex items-center gap-2 px-1">
+      <header className="mb-2 flex items-center gap-2 px-1" title={STATUS_MEANING[id]}>
+        <ToneDot tone={STATUS_TONE[id]} label={STATUS_MEANING[id]} />
         <h2 className="text-xs font-bold uppercase tracking-[0.12em] text-[#4a4858]">{title}</h2>
         <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold text-[#6e6c7d]">
           {count}
@@ -351,7 +372,7 @@ function TicketList({ tickets }: { tickets: Ticket[] }) {
       <table className="w-full min-w-[42rem] border-separate border-spacing-0 overflow-hidden rounded-2xl border border-[#e5e5ec] bg-white text-sm">
         <thead>
           <tr className="text-left text-[11px] uppercase tracking-wide text-[#8b8998]">
-            {["Avain", "Otsikko", "Status", "Tyyppi", "Prioriteetti", "Feature", "Tagit"].map((heading) => (
+            {["Avain", "Otsikko", "Status", "Tyyppi", "Prioriteetti", "Feature", "Alueet ja tagit"].map((heading) => (
               <th key={heading} className="border-b border-[#f0f0f5] px-3 py-2 font-semibold">
                 {heading}
               </th>
@@ -362,6 +383,8 @@ function TicketList({ tickets }: { tickets: Ticket[] }) {
           {rows.map((ticket) => {
             const cancelled = ticket.status === "cancelled";
             const feature = features.find((f) => f.id === ticket.feature_id);
+            const priorityTone = PRIORITY_TONE[ticket.priority];
+            const ticketTags = tags.filter((tag) => ticket.tag_ids.includes(tag.id));
             return (
               <tr
                 key={ticket.id}
@@ -377,25 +400,36 @@ function TicketList({ tickets }: { tickets: Ticket[] }) {
                 <td className="border-b border-[#f6f6fa] px-3 py-2 font-mono text-[11px] text-[#8b8998]">
                   {ticketKey(project, ticket)}
                 </td>
-                <td className={`border-b border-[#f6f6fa] px-3 py-2 font-medium ${cancelled ? "line-through" : ""}`}>
-                  {ticket.title}
+                <td className="border-b border-[#f6f6fa] px-3 py-2 font-medium">
+                  <span className="flex items-center gap-2">
+                    <span className={cancelled ? "line-through" : ""}>{ticket.title}</span>
+                    <ChecklistCount items={ticket.checklist} />
+                  </span>
                 </td>
-                <td className="border-b border-[#f6f6fa] px-3 py-2">{labelOf(ALL_STATUSES, ticket.status)}</td>
+                <td className="border-b border-[#f6f6fa] px-3 py-2">
+                  <ToneChip tone={STATUS_TONE[ticket.status]}>{labelOf(ALL_STATUSES, ticket.status)}</ToneChip>
+                </td>
                 <td className="border-b border-[#f6f6fa] px-3 py-2">
                   <span className="inline-flex items-center gap-1">
                     <TypeIcon type={ticket.type} />
                     {labelOf(TICKET_TYPES, ticket.type)}
                   </span>
                 </td>
-                <td className="border-b border-[#f6f6fa] px-3 py-2">{labelOf(PRIORITIES, ticket.priority)}</td>
+                <td
+                  className="border-b border-[#f6f6fa] px-3 py-2"
+                  style={priorityTone && !cancelled ? { color: TONES[priorityTone].text, fontWeight: 600 } : undefined}
+                >
+                  {labelOf(PRIORITIES, ticket.priority)}
+                </td>
                 <td className="border-b border-[#f6f6fa] px-3 py-2 text-[#6e6c7d]">{feature?.title ?? ""}</td>
                 <td className="border-b border-[#f6f6fa] px-3 py-2">
                   <span className="flex flex-wrap gap-1">
-                    {tags
-                      .filter((tag) => ticket.tag_ids.includes(tag.id))
-                      .map((tag) => (
-                        <TagChip key={tag.id} name={tag.name} color={tag.color} />
-                      ))}
+                    {tagsOfKind(ticketTags, "area").map((tag) => (
+                      <AreaChip key={tag.id} name={tag.name} color={tag.color} />
+                    ))}
+                    {tagsOfKind(ticketTags, "label").map((tag) => (
+                      <TagChip key={tag.id} name={tag.name} color={tag.color} />
+                    ))}
                   </span>
                 </td>
               </tr>

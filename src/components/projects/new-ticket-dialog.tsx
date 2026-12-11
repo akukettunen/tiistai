@@ -6,6 +6,7 @@ import { TICKET_DIALOG_GUIDE } from "@/lib/project-guide";
 import { TONES } from "@/lib/project-colors";
 import { ALL_STATUSES, TICKET_TYPES, labelOf, textToDoc, type TicketType } from "@/lib/projects";
 import { useProject, type NewTicketPreset } from "./project-workspace";
+import { TagPicker } from "./tag-picker";
 import { Dialog, Field, ghostButton, inputClass, primaryButton } from "./ui";
 
 /**
@@ -18,6 +19,8 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
   const [title, setTitle] = useState("");
   const [type, setType] = useState<TicketType>("feature");
   const [notes, setNotes] = useState("");
+  // Kept across "Luo ja uusi": tickets made in a row usually touch the same area.
+  const [areaIds, setAreaIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const titleInput = useRef<HTMLInputElement>(null);
 
@@ -42,6 +45,7 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
       feature_id: preset.feature_id,
       milestone_id: preset.milestone_id,
       description: notes.trim() ? textToDoc(notes) : undefined,
+      tag_ids: areaIds,
     });
     setSaving(false);
     // A failed create has already shown its error; keep what was typed.
@@ -100,6 +104,12 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
                   {entry.label}
                 </button>
               ))}
+            </div>
+          </div>
+          <div>
+            <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Alue</span>
+            <div className="rounded-lg border border-[#e4e3eb]">
+              <TagPicker kind="area" selected={areaIds} onChange={setAreaIds} />
             </div>
           </div>
           <Field label="Muistiinpanot">

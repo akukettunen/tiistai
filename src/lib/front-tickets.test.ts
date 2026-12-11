@@ -22,6 +22,7 @@ function ticket(patch: Partial<FrontTicket> = {}): FrontTicket {
     id: "t1",
     project_id: "p1",
     number: 12,
+    checklist: [],
     title: "Korjaa haku",
     status: "todo",
     type: "feature",

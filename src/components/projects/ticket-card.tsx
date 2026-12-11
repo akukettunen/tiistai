@@ -1,9 +1,27 @@
 "use client";
 
 import { Bug, Wrench } from "lucide-react";
-import { PRIORITIES, effectiveMilestoneId, labelOf, ticketKey, type Ticket } from "@/lib/projects";
+import { PRIORITY_TONE, TONES } from "@/lib/project-colors";
+import { PRIORITIES, effectiveMilestoneId, labelOf, tagsOfKind, ticketKey, type Ticket } from "@/lib/projects";
+import { ChecklistCount } from "./checklist";
 import { useProject } from "./project-workspace";
 
+/** An area of the product (Frontend, MCP…): a chip tinted in the area's own colour. */
+export function AreaChip({ name, color }: { name: string; color: string }) {
+  return (
+    <span
+      className="inline-flex items-center rounded-md px-1.5 py-px text-[11px] font-semibold text-[#29283a]"
+      style={{
+        backgroundColor: `color-mix(in srgb, ${color} 20%, white)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 45%, white)`,
+      }}
+    >
+      {name}
+    </span>
+  );
+}
+
+/** A free label: a white chip with a coloured dot. */
 export function TagChip({ name, color }: { name: string; color: string }) {
   return (
     <span
@@ -27,8 +45,10 @@ export function TicketCard({ ticket, dragging = false }: { ticket: Ticket; dragg
   const milestoneId = effectiveMilestoneId(ticket, features);
   const milestone = milestoneId ? milestones.find((m) => m.id === milestoneId) : null;
   const feature = ticket.feature_id ? features.find((f) => f.id === ticket.feature_id) : null;
-  const priority = PRIORITIES.find((p) => p.id === ticket.priority);
+  const priorityTone = PRIORITY_TONE[ticket.priority];
   const ticketTags = tags.filter((tag) => ticket.tag_ids.includes(tag.id));
+  const areas = tagsOfKind(ticketTags, "area");
+  const labels = tagsOfKind(ticketTags, "label");
 
   return (
     <div
@@ -39,10 +59,11 @@ export function TicketCard({ ticket, dragging = false }: { ticket: Ticket; dragg
       <div className="mb-1 flex items-center gap-1.5">
         <span className="font-mono text-[11px] text-[#8b8998]">{ticketKey(project, ticket)}</span>
         <TypeIcon type={ticket.type} />
-        {priority && ticket.priority !== "medium" && (
+        <ChecklistCount items={ticket.checklist} />
+        {priorityTone && (
           <span
             className="ml-auto rounded px-1 text-[10px] font-semibold uppercase tracking-wide"
-            style={{ color: priority.color }}
+            style={{ color: TONES[priorityTone].text }}
           >
             {labelOf(PRIORITIES, ticket.priority)}
           </span>
@@ -51,7 +72,10 @@ export function TicketCard({ ticket, dragging = false }: { ticket: Ticket; dragg
       <p className="text-sm font-medium leading-5 text-[#29283a]">{ticket.title}</p>
       {(feature || milestone || ticketTags.length > 0) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
-          {ticketTags.map((tag) => (
+          {areas.map((tag) => (
+            <AreaChip key={tag.id} name={tag.name} color={tag.color} />
+          ))}
+          {labels.map((tag) => (
             <TagChip key={tag.id} name={tag.name} color={tag.color} />
           ))}
           {feature && <span className="truncate text-[11px] text-[#8b8998]">{feature.title}</span>}
