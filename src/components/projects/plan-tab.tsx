@@ -12,7 +12,7 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, PanelRight, Plus } from "lucide-react";
 import { GUIDE } from "@/lib/project-guide";
 import { STAGE_TONE, STATUS_TONE, TONES } from "@/lib/project-colors";
 import { helsinkiDate } from "@/lib/planning";
@@ -103,6 +103,25 @@ export function PlanTab() {
     save(JSON.stringify({ ...saved, features: { ...saved.features, [feature.id]: !featureOpen(feature) } }));
   }
 
+  // Every feature the outline lists, for "Avaa kaikki" / "Sulje kaikki".
+  const listed = [...sections.milestones.flatMap((m) => m.features), ...sections.later, ...sections.ideas].map(
+    (row) => row.feature,
+  );
+  const allOpen = listed.length > 0 && listed.every((feature) => featureOpen(feature));
+  function setAll(open: boolean) {
+    const featureState = Object.fromEntries(listed.map((feature) => [feature.id, open]));
+    // Opening everything also opens the sections, or the tickets would still be hidden.
+    const sectionState = open
+      ? Object.fromEntries([...sections.milestones.map((m) => m.milestone.id), LATER, IDEAS].map((id) => [id, true]))
+      : {};
+    save(
+      JSON.stringify({
+        sections: { ...saved.sections, ...sectionState },
+        features: { ...saved.features, ...featureState },
+      }),
+    );
+  }
+
   function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
     const feature = features.find((f) => f.id === event.active.id);
@@ -136,6 +155,19 @@ export function PlanTab() {
         </div>
       )}
 
+      {listed.length > 0 && (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setAll(!allOpen)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-[#6e6c7d] hover:bg-[#efeff4] hover:text-[#29283a]"
+          >
+            {allOpen ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
+            {allOpen ? "Sulje kaikki" : "Avaa kaikki"}
+          </button>
+        </div>
+      )}
+
       <DndContext
         id={dndId}
         sensors={sensors}
@@ -152,14 +184,15 @@ export function PlanTab() {
               open={sectionOpen(milestone.id)}
               onToggle={() => toggleSection(milestone.id)}
               header={
-                <button
-                  type="button"
-                  onClick={() => openMilestone(milestone.id)}
-                  className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg px-1.5 py-1 text-left hover:bg-white"
-                >
-                  <span className="truncate text-sm font-semibold text-[#29283a]">{milestone.name}</span>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5 px-1.5 py-1">
+                  <h2 className="truncate text-sm font-semibold text-[#29283a]">{milestone.name}</h2>
                   <MilestoneSummary milestone={milestone} hideName inline />
-                </button>
+                </div>
+              }
+              action={
+                <RowAction label={`Avaa milestone ${milestone.name}`} onClick={() => openMilestone(milestone.id)}>
+                  <PanelRight size={15} />
+                </RowAction>
               }
             >
               {rows(own, "milestone")}
@@ -295,6 +328,7 @@ function Section({
   open,
   onToggle,
   header,
+  action,
   children,
 }: {
   id: string;
@@ -302,6 +336,8 @@ function Section({
   open: boolean;
   onToggle: () => void;
   header: ReactNode;
+  /** Buttons at the right end of the header; they do not toggle the section. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id });
@@ -313,17 +349,18 @@ function Section({
         isOver ? "border-[#6c63ff] bg-[#f3f2ff]" : "border-[#e5e5ec] bg-[#efeff4]"
       }`}
     >
-      <div className="flex items-start gap-1">
+      {/* The whole header opens and closes the section; the chevron is the keyboard control. */}
+      <div onClick={onToggle} className="flex cursor-pointer items-start gap-1 rounded-xl hover:bg-white/60">
         <button
           type="button"
           aria-expanded={open}
           aria-label={open ? `Sulje ${label}` : `Avaa ${label}`}
-          onClick={onToggle}
-          className="mt-0.5 rounded-lg p-1.5 text-[#6e6c7d] hover:bg-white"
+          className="mt-0.5 rounded-lg p-1.5 text-[#6e6c7d]"
         >
           {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         </button>
         {header}
+        {action && <span className="flex shrink-0 items-center pr-1 pt-0.5">{action}</span>}
       </div>
       {open && <ul className="mt-1.5 space-y-1.5 pl-1 md:pl-7">{children}</ul>}
     </section>
@@ -348,6 +385,7 @@ function FeatureRow({
   const areas = featureAreaIds(feature, tickets, tags)
     .map((id) => tags.find((tag) => tag.id === id))
     .filter((tag) => tag !== undefined);
+  const shipped = inShippedMilestone(feature, milestones);
   // Inside a milestone "planned" says nothing new; elsewhere the stage is the feature's state.
   const showStage =
     place === "later" || (place === "milestone" && (feature.stage === "building" || feature.stage === "shipped"));
@@ -358,16 +396,20 @@ function FeatureRow({
         ref={setNodeRef}
         {...(draggable ? attributes : {})}
         {...(draggable ? listeners : {})}
-        className={`flex items-center gap-1.5 rounded-xl px-1.5 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-[#6c63ff] ${
-          draggable ? "cursor-grab" : ""
-        }`}
+        // A click anywhere on the row shows or hides its tickets; a drag (6 px or more) moves the feature.
+        onClick={onToggle}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+          event.preventDefault();
+          onToggle();
+        }}
+        className="flex cursor-pointer items-center gap-1.5 rounded-xl px-1.5 py-1.5 outline-none hover:bg-[#fafafd] focus-visible:ring-2 focus-visible:ring-[#6c63ff]"
       >
         <button
           type="button"
           aria-expanded={open}
           aria-label={open ? "Piilota tiketit" : "Näytä tiketit"}
-          onClick={onToggle}
-          className="rounded-lg p-1 text-[#8b8998] hover:bg-[#f2f2f6]"
+          className="rounded-lg p-1 text-[#8b8998]"
         >
           {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
         </button>
@@ -381,13 +423,7 @@ function FeatureRow({
               Nice
             </ToneChip>
           ))}
-        <button
-          type="button"
-          onClick={() => openFeature(feature.id)}
-          className="min-w-0 flex-1 truncate rounded px-1 text-left text-sm font-medium text-[#29283a] hover:underline"
-        >
-          {feature.title}
-        </button>
+        <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-[#29283a]">{feature.title}</span>
         <span className="hidden shrink-0 items-center gap-1 sm:flex">
           {areas.map((tag) => (
             <AreaChip key={tag.id} name={tag.name} color={tag.color} />
@@ -406,6 +442,14 @@ function FeatureRow({
             </span>
           )
         )}
+        {!shipped && (
+          <RowAction label={`Lisää tiketti: ${feature.title}`} onClick={() => newTicket({ feature_id: feature.id })}>
+            <Plus size={15} />
+          </RowAction>
+        )}
+        <RowAction label={`Avaa feature ${feature.title}`} onClick={() => openFeature(feature.id)}>
+          <PanelRight size={15} />
+        </RowAction>
       </div>
       {open && (
         <div className="border-t border-[#f0f0f5] pb-1">
@@ -416,7 +460,8 @@ function FeatureRow({
               ))}
             </ul>
           )}
-          {inShippedMilestone(feature, milestones) ? (
+          {row.tickets.length === 0 && !shipped && <Hint className="px-3 pt-1.5">Ei vielä tikettejä.</Hint>}
+          {shipped ? (
             <Hint className="px-3 py-1.5">Julkaistuun featureen ei lisätä tikettejä.</Hint>
           ) : (
             <div className="px-1.5 pt-1">
@@ -436,14 +481,17 @@ function TicketRow({ ticket }: { ticket: Ticket }) {
   const areas = tagsOfKind(tags, "area").filter((tag) => ticket.tag_ids.includes(tag.id));
   const labels = tagsOfKind(tags, "label").filter((tag) => ticket.tag_ids.includes(tag.id));
   return (
-    <li className="flex items-center gap-2 border-b border-[#f6f6fa] px-3 py-1.5 last:border-b-0">
+    <li
+      onClick={() => openTicket(ticket.id)}
+      className="flex cursor-pointer items-center gap-2 border-b border-[#f6f6fa] px-3 py-1.5 last:border-b-0 hover:bg-[#fafafd]"
+    >
       <ToneDot tone={STATUS_TONE[ticket.status]} label={labelOf(ALL_STATUSES, ticket.status)} />
       <span className="shrink-0 font-mono text-[11px] text-[#8b8998]">{ticketKey(project, ticket)}</span>
       <TypeIcon type={ticket.type} />
+      {/* The button keeps the row reachable by keyboard; its click bubbles to the row. */}
       <button
         type="button"
-        onClick={() => openTicket(ticket.id)}
-        className={`min-w-0 flex-1 truncate text-left text-sm hover:underline ${
+        className={`min-w-0 flex-1 truncate text-left text-sm ${
           done ? "text-[#9997a5]" : "text-[#29283a]"
         }`}
       >
@@ -465,6 +513,7 @@ function TicketRow({ ticket }: { ticket: Ticket }) {
       <select
         aria-label={`Tila: ${ticketKey(project, ticket)}`}
         value={ticket.status}
+        onClick={(event) => event.stopPropagation()}
         onChange={(event) => void updateTicket(ticket.id, { status: event.target.value as TicketStatus })}
         className="h-7 shrink-0 rounded-md border border-transparent bg-transparent px-1 text-xs font-semibold outline-none hover:border-[#e4e3eb] focus:border-[#6c63ff]"
         style={{ color: TONES[STATUS_TONE[ticket.status]].text }}
@@ -476,6 +525,24 @@ function TicketRow({ ticket }: { ticket: Ticket }) {
         ))}
       </select>
     </li>
+  );
+}
+
+/** A small icon button at the end of a row; it does not trigger the row's own click. */
+function RowAction({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+      className="shrink-0 rounded-lg p-1.5 text-[#8b8998] hover:bg-[#ecebf5] hover:text-[#6c63ff]"
+    >
+      {children}
+    </button>
   );
 }
 
