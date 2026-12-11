@@ -59,6 +59,8 @@ export type Feature = {
   scope: FeatureScope;
   /** null = "Myöhemmin". */
   milestone_id: string | null;
+  /** Areas set on the feature itself (ids of area tags); its tickets' areas are added when shown. */
+  area_ids: string[];
   position: number;
   created_at: string;
   updated_at: string;
@@ -555,11 +557,14 @@ export function tagsOfKind(tags: Tag[], kind: TagKind): Tag[] {
   return tags.filter((tag) => tag.kind === kind);
 }
 
-/** The areas a feature touches: those of its live tickets, each once, in `tags` order. */
-export function featureAreaIds(featureId: string, tickets: Ticket[], tags: Tag[]): string[] {
-  const used = new Set<string>();
+/**
+ * The areas a feature touches: those set on it plus those of its live tickets,
+ * each once, in `tags` order. Ids that no longer name an area are ignored.
+ */
+export function featureAreaIds(feature: Pick<Feature, "id" | "area_ids">, tickets: Ticket[], tags: Tag[]): string[] {
+  const used = new Set<string>(feature.area_ids ?? []);
   for (const ticket of tickets) {
-    if (ticket.feature_id !== featureId || ticket.status === "cancelled") continue;
+    if (ticket.feature_id !== feature.id || ticket.status === "cancelled") continue;
     for (const id of ticket.tag_ids) used.add(id);
   }
   return tagsOfKind(tags, "area")
@@ -581,6 +586,37 @@ export function checklistItems(value: unknown): ChecklistItem[] {
     (item): item is ChecklistItem =>
       typeof item === "object" && item !== null && typeof item.text === "string" && typeof item.done === "boolean",
   );
+}
+
+/**
+ * The features a ticket can be moved to, grouped the way the outline shows
+ * them: each open milestone (the ticket's own first), then Myöhemmin, then
+ * Ideat. A feature in a shipped milestone takes no new tickets, so it is
+ * listed only when it is the ticket's current feature.
+ */
+export function featureOptionGroups(
+  features: Feature[],
+  milestones: Milestone[],
+  currentFeatureId: string | null,
+  preferredMilestoneId: string | null,
+): { key: string; label: string; features: Feature[] }[] {
+  const open = openMilestones(milestones);
+  const ordered = [
+    ...open.filter((m) => m.id === preferredMilestoneId),
+    ...open.filter((m) => m.id !== preferredMilestoneId),
+  ];
+  const groups = ordered.map((m) => ({
+    key: m.id,
+    label: m.name,
+    features: features.filter((f) => f.milestone_id === m.id),
+  }));
+  const current = features.find((f) => f.id === currentFeatureId);
+  const shipped = current ? milestones.find((m) => m.id === current.milestone_id && m.shipped_at !== null) : undefined;
+  if (current && shipped) groups.unshift({ key: shipped.id, label: `${shipped.name} (julkaistu)`, features: [current] });
+  const loose = features.filter((f) => f.milestone_id === null);
+  groups.push({ key: "later", label: "Myöhemmin", features: loose.filter((f) => f.stage !== "idea") });
+  groups.push({ key: "ideas", label: "Ideat", features: loose.filter((f) => f.stage === "idea") });
+  return groups.filter((group) => group.features.length > 0);
 }
 
 /** The ids that still name a tag of this kind: a deleted or re-kinded tag drops out. */

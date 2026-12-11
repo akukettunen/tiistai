@@ -13,6 +13,7 @@ import {
   inShippedMilestone,
   isEmptyDoc,
   labelOf,
+  liveTagIds,
   openMilestones,
   ticketKey,
   type FeatureScope,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/projects";
 import { Breadcrumb } from "./breadcrumb";
 import { useProject } from "./project-workspace";
+import { TagPicker } from "./tag-picker";
 import { AreaChip } from "./ticket-card";
 import {
   AddTicketButton,
@@ -67,7 +69,10 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
   ];
 
   const milestone = milestones.find((m) => m.id === feature.milestone_id);
-  const areas = featureAreaIds(feature.id, tickets, tags)
+  const own = liveTagIds(feature.area_ids ?? [], tags, "area");
+  // Areas that come only from the feature's tickets; its own are edited in the picker.
+  const fromTickets = featureAreaIds(feature, tickets, tags)
+    .filter((id) => !own.includes(id))
     .map((id) => tags.find((tag) => tag.id === id))
     .filter((tag) => tag !== undefined);
 
@@ -162,15 +167,24 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
         )}
       </div>
 
-      {areas.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-5 pb-3">
-          <span className="text-xs font-semibold text-[#6e6c7d]">Alueet</span>
-          {areas.map((tag) => (
-            <AreaChip key={tag.id} name={tag.name} color={tag.color} />
-          ))}
-          <span className="text-xs text-[#8b8998]">tikettien mukaan</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-5 pb-3">
+        <span className="text-xs font-semibold text-[#6e6c7d]">Alue</span>
+        <div className="min-w-40 flex-1">
+          <TagPicker
+            kind="area"
+            selected={own}
+            onChange={(ids) => void updateFeature(feature.id, { area_ids: liveTagIds(ids, tags, "area") })}
+          />
         </div>
-      )}
+        {fromTickets.length > 0 && (
+          <span className="flex flex-wrap items-center gap-1.5 text-xs text-[#8b8998]">
+            tiketeistä:
+            {fromTickets.map((tag) => (
+              <AreaChip key={tag.id} name={tag.name} color={tag.color} />
+            ))}
+          </span>
+        )}
+      </div>
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>

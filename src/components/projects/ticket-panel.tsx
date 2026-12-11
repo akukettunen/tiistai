@@ -10,7 +10,7 @@ import {
   ALL_STATUSES,
   PRIORITIES,
   TICKET_TYPES,
-  inShippedMilestone,
+  featureOptionGroups,
   isEmptyDoc,
   labelOf,
   openMilestones,
@@ -189,13 +189,20 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
             onChange={(event) => void updateTicket(ticket.id, { feature_id: event.target.value || null })}
           >
             <option value="">Ei featurea</option>
-            {/* A feature in a shipped milestone takes no new tickets; it is listed only as the current value. */}
-            {features
-              .filter((f) => f.id === ticket.feature_id || !inShippedMilestone(f, milestones))
-              .map((feature) => (
-              <option key={feature.id} value={feature.id}>
-                {feature.title}
-              </option>
+            {/* Grouped like the outline, this ticket's milestone first: the list is every feature, not only that milestone's. */}
+            {featureOptionGroups(
+              features,
+              milestones,
+              ticket.feature_id,
+              featureMilestone?.id ?? ticket.milestone_id,
+            ).map((group) => (
+              <optgroup key={group.key} label={group.label}>
+                {group.features.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.title}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         </Row>

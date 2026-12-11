@@ -73,6 +73,7 @@ function feature(patch: Partial<Feature> = {}): Feature {
   seq += 1;
   return {
     id: `f${seq}`,
+    area_ids: [],
     owner_id: "o",
     project_id: "p",
     title: `Feature ${seq}`,
@@ -247,6 +248,7 @@ describe("fetchAllRows", () => {
 describe("shouldOfferShip", () => {
   const feature: Feature = {
     id: "f",
+    area_ids: [],
     owner_id: "o",
     project_id: "p",
     title: "F",

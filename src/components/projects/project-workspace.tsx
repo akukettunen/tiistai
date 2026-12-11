@@ -65,7 +65,7 @@ export type ProjectContextValue = {
   updateProject(patch: Partial<Project>): Promise<boolean>;
   createFeature(
     title: string,
-    options?: { milestone_id?: string | null; stage?: "idea" | "shaped" },
+    options?: { milestone_id?: string | null; stage?: "idea" | "shaped"; area_ids?: string[] },
   ): Promise<Feature | null>;
   updateFeature(id: string, patch: Partial<Feature>): Promise<void>;
   deleteFeature(id: string): Promise<void>;
@@ -305,7 +305,7 @@ export function ProjectWorkspace({
 
     async function createFeature(
       title: string,
-      options: { milestone_id?: string | null; stage?: "idea" | "shaped" } = {},
+      options: { milestone_id?: string | null; stage?: "idea" | "shaped"; area_ids?: string[] } = {},
     ) {
       const clean = title.trim();
       if (!clean) return null;
@@ -319,6 +319,7 @@ export function ProjectWorkspace({
           position: nextPosition(features),
           ...(options.milestone_id ? { milestone_id: options.milestone_id } : {}),
           ...(options.stage ? { stage: options.stage } : {}),
+          ...(options.area_ids?.length ? { area_ids: options.area_ids } : {}),
         })
         .select()
         .single<Feature>();

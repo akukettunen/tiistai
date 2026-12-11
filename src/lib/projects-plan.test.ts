@@ -5,6 +5,7 @@ import {
   defaultTab,
   featureAreaIds,
   featureDropPatch,
+  featureOptionGroups,
   isEmptyDoc,
   isExpanded,
   liveTagIds,
@@ -62,6 +63,7 @@ function feature(patch: Partial<Feature> = {}): Feature {
     stage: "planned",
     scope: "must",
     milestone_id: null,
+    area_ids: [],
     position: 0,
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
@@ -325,7 +327,63 @@ describe("areas", () => {
       ticket({ feature_id: "f", status: "cancelled", tag_ids: [docs.id] }),
       ticket({ feature_id: "other", tag_ids: [docs.id] }),
     ];
-    expect(featureAreaIds("f", tickets, [frontend, mcp, docs, label])).toEqual([frontend.id, mcp.id]);
+    expect(featureAreaIds({ id: "f", area_ids: [] }, tickets, [frontend, mcp, docs, label])).toEqual([frontend.id, mcp.id]);
+  });
+});
+
+describe("featureAreaIds with the feature's own areas", () => {
+  const frontend = tag({ id: "fe", name: "Frontend", kind: "area" });
+  const mcp = tag({ id: "mcp", name: "MCP", kind: "area" });
+  const label = tag({ id: "lb", name: "kiire", kind: "label" });
+  const tags = [frontend, mcp, label];
+
+  it("shows areas set on a feature that has no tickets yet", () => {
+    expect(featureAreaIds({ id: "f", area_ids: ["mcp"] }, [], tags)).toEqual(["mcp"]);
+  });
+
+  it("joins its own areas with its tickets' areas, each once", () => {
+    const tickets = [ticket({ feature_id: "f", tag_ids: ["fe", "mcp"] })];
+    expect(featureAreaIds({ id: "f", area_ids: ["mcp"] }, tickets, tags)).toEqual(["fe", "mcp"]);
+  });
+
+  it("ignores ids that are deleted, are labels now, or are missing altogether", () => {
+    expect(featureAreaIds({ id: "f", area_ids: ["gone", "lb"] }, [], tags)).toEqual([]);
+    expect(featureAreaIds({ id: "f", area_ids: undefined as unknown as string[] }, [], tags)).toEqual([]);
+  });
+});
+
+describe("featureOptionGroups", () => {
+  const m1 = milestone({ id: "m1", name: "v1", target_date: "2027-01-01" });
+  const m2 = milestone({ id: "m2", name: "v2", target_date: "2027-02-01" });
+  const shipped = milestone({ id: "m0", name: "v0", shipped_at: "2026-11-01T00:00:00Z" });
+  const a = feature({ id: "a", title: "A", milestone_id: "m1" });
+  const b = feature({ id: "b", title: "B", milestone_id: "m2" });
+  const later = feature({ id: "l", title: "L", milestone_id: null, stage: "shaped" });
+  const idea = feature({ id: "i", title: "I", milestone_id: null, stage: "idea" });
+  const old = feature({ id: "o", title: "O", milestone_id: "m0", stage: "shipped" });
+  const all = [a, b, later, idea, old];
+  const labels = (groups: { label: string; features: Feature[] }[]) =>
+    groups.map((group) => `${group.label}: ${group.features.map((f) => f.title).join(",")}`);
+
+  it("groups by milestone, then Myöhemmin, then Ideat, leaving out shipped milestones", () => {
+    expect(labels(featureOptionGroups(all, [m1, m2, shipped], null, null))).toEqual([
+      "v1: A",
+      "v2: B",
+      "Myöhemmin: L",
+      "Ideat: I",
+    ]);
+  });
+
+  it("puts the ticket's milestone first", () => {
+    expect(labels(featureOptionGroups(all, [m1, m2, shipped], null, "m2"))[0]).toBe("v2: B");
+  });
+
+  it("keeps the current feature listed even when its milestone has shipped", () => {
+    expect(labels(featureOptionGroups(all, [m1, m2, shipped], "o", null))).toContain("v0 (julkaistu): O");
+  });
+
+  it("has no empty groups", () => {
+    expect(featureOptionGroups([a], [m1, m2], null, null)).toHaveLength(1);
   });
 });
 

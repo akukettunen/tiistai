@@ -345,7 +345,7 @@ function FeatureRow({
   const { feature } = row;
   const draggable = canDragFeature(feature);
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: feature.id, disabled: !draggable });
-  const areas = featureAreaIds(feature.id, tickets, tags)
+  const areas = featureAreaIds(feature, tickets, tags)
     .map((id) => tags.find((tag) => tag.id === id))
     .filter((tag) => tag !== undefined);
   // Inside a milestone "planned" says nothing new; elsewhere the stage is the feature's state.

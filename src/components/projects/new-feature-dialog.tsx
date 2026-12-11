@@ -2,7 +2,9 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { GUIDE } from "@/lib/project-guide";
+import { liveTagIds } from "@/lib/projects";
 import { useProject } from "./project-workspace";
+import { TagPicker } from "./tag-picker";
 import { Dialog, Field, ghostButton, inputClass, primaryButton } from "./ui";
 
 /** Where a new feature goes: a milestone, Myöhemmin (shaped, no milestone) or Ideat. */
@@ -13,8 +15,10 @@ export type NewFeaturePreset = { milestone_id: string } | { stage: "shaped" } | 
  * thing is and what a good one looks like beside the field.
  */
 export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset; onClose: () => void }) {
-  const { milestones, createFeature } = useProject();
+  const { milestones, tags, createFeature } = useProject();
   const [title, setTitle] = useState("");
+  // Kept across "Luo ja uusi": features made in a row usually touch the same area.
+  const [areaIds, setAreaIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const titleInput = useRef<HTMLInputElement>(null);
 
@@ -27,7 +31,8 @@ export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset
     // The buttons are disabled while saving; this also stops a second Enter.
     if (saving || !title.trim()) return;
     setSaving(true);
-    const created = await createFeature(title, preset);
+    // An area deleted or turned into a label while the dialog was open is not attached.
+    const created = await createFeature(title, { ...preset, area_ids: liveTagIds(areaIds, tags, "area") });
     setSaving(false);
     // A failed create has already shown its error; keep what was typed.
     if (!created) return;
@@ -57,6 +62,12 @@ export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset
               onChange={(event) => setTitle(event.target.value)}
             />
           </Field>
+          <div>
+            <span className="mb-1 block text-xs font-semibold text-[#6e6c7d]">Alue</span>
+            <div className="rounded-lg border border-[#e4e3eb]">
+              <TagPicker kind="area" selected={areaIds} onChange={setAreaIds} />
+            </div>
+          </div>
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <button type="button" className={ghostButton} onClick={onClose}>
               Peruuta
@@ -83,6 +94,10 @@ export function NewFeatureDialog({ preset, onClose }: { preset: NewFeaturePreset
           <div>
             <h3 className="font-semibold text-[#29283a]">Hyvä {guide.name.toLowerCase()}</h3>
             <p>{guide.good}</p>
+          </div>
+          <div>
+            <h3 className="font-semibold text-[#29283a]">Alue</h3>
+            <p>Mihin tuotteen osiin tämä osuu, esim. Frontend ja MCP. Tikettien alueet näkyvät featuressa lisäksi.</p>
           </div>
         </aside>
       </form>
