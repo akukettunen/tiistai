@@ -89,7 +89,7 @@ export function TagPicker({
         <div
           role="dialog"
           aria-label={words.many}
-          className="absolute left-0 top-full z-10 mt-1 w-72 rounded-xl border border-[#e5e5ec] bg-white p-2 shadow-xl"
+          className="absolute left-0 top-full z-30 mt-1 w-72 rounded-xl border border-[#e5e5ec] bg-white p-2 shadow-xl"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               // Close the popover only, not the panel behind it.
