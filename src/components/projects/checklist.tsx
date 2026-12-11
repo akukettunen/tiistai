@@ -2,12 +2,12 @@
 
 import { ListChecks, X } from "lucide-react";
 import { TONES } from "@/lib/project-colors";
-import { checklistProgress, type ChecklistItem } from "@/lib/projects";
+import { checklistItems, checklistProgress, type ChecklistItem } from "@/lib/projects";
 import { AddInput } from "./ui";
 
 /** A list of todos to tick off; used by milestones (release checklist) and tickets. */
 export function Checklist({
-  items,
+  items: stored,
   readOnly = false,
   onChange,
 }: {
@@ -15,6 +15,7 @@ export function Checklist({
   readOnly?: boolean;
   onChange: (items: ChecklistItem[]) => void;
 }) {
+  const items = checklistItems(stored);
   return (
     <div>
       {items.length === 0 && readOnly && <p className="text-sm text-[#8b8998]">Ei kohtia.</p>}

@@ -9,6 +9,7 @@ import {
   ALL_STATUSES,
   FEATURE_STAGES,
   byPosition,
+  featureAreaIds,
   inShippedMilestone,
   isEmptyDoc,
   labelOf,
@@ -20,6 +21,7 @@ import {
 } from "@/lib/projects";
 import { Breadcrumb } from "./breadcrumb";
 import { useProject } from "./project-workspace";
+import { AreaChip } from "./ticket-card";
 import {
   AddTicketButton,
   EditableTitle,
@@ -45,6 +47,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
     openTicket,
     openFeature,
     openMilestone,
+    tags,
   } = useProject();
   const feature = features.find((f) => f.id === featureId);
   const saveDescription = useDebouncedSave<JSONContent>((content) =>
@@ -64,6 +67,9 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
   ];
 
   const milestone = milestones.find((m) => m.id === feature.milestone_id);
+  const areas = featureAreaIds(feature.id, tickets, tags)
+    .map((id) => tags.find((tag) => tag.id === id))
+    .filter((tag) => tag !== undefined);
 
   function remove() {
     const note = ownTickets.length
@@ -155,6 +161,16 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
           </div>
         )}
       </div>
+
+      {areas.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 px-5 pb-3">
+          <span className="text-xs font-semibold text-[#6e6c7d]">Alueet</span>
+          {areas.map((tag) => (
+            <AreaChip key={tag.id} name={tag.name} color={tag.color} />
+          ))}
+          <span className="text-xs text-[#8b8998]">tikettien mukaan</span>
+        </div>
+      )}
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>

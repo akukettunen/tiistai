@@ -508,7 +508,11 @@ export function featureDropPatch(
   const toLater = target.kind === "later" || feature.stage === "building";
   if (toLater) {
     const redirected = target.kind === "ideas";
-    if (feature.milestone_id !== null) return { patch: { milestone_id: null }, redirected };
+    if (feature.milestone_id !== null) {
+      // The database only rewrites "planned"; an idea would otherwise land in Ideat.
+      const patch = feature.stage === "idea" ? { milestone_id: null, stage: "shaped" as const } : { milestone_id: null };
+      return { patch, redirected };
+    }
     return { patch: feature.stage === "idea" ? { stage: "shaped" } : null, redirected };
   }
   if (feature.milestone_id === null && feature.stage === "idea") return { patch: null, redirected: false };
@@ -565,8 +569,23 @@ export function featureAreaIds(featureId: string, tickets: Ticket[], tags: Tag[]
 
 /** Checked todos out of all; null for an empty list, so callers show nothing. */
 export function checklistProgress(items: ChecklistItem[]): { done: number; total: number } | null {
-  if (items.length === 0) return null;
-  return { done: items.filter((item) => item.done).length, total: items.length };
+  const list = checklistItems(items);
+  if (list.length === 0) return null;
+  return { done: list.filter((item) => item.done).length, total: list.length };
+}
+
+/** A stored checklist as a list of todos; a missing value or a malformed entry is dropped, never thrown on. */
+export function checklistItems(value: unknown): ChecklistItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is ChecklistItem =>
+      typeof item === "object" && item !== null && typeof item.text === "string" && typeof item.done === "boolean",
+  );
+}
+
+/** The ids that still name a tag of this kind: a deleted or re-kinded tag drops out. */
+export function liveTagIds(ids: string[], tags: Tag[], kind: TagKind): string[] {
+  return ids.filter((id) => tags.some((tag) => tag.id === id && tag.kind === kind));
 }
 
 /** Whether a Tiptap document has no text anywhere in it. */

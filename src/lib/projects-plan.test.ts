@@ -7,6 +7,8 @@ import {
   featureDropPatch,
   isEmptyDoc,
   isExpanded,
+  liveTagIds,
+  type ChecklistItem,
   milestoneProgress,
   nowSummary,
   parseTab,
@@ -336,6 +338,45 @@ describe("checklistProgress", () => {
     const item = (done: boolean) => ({ text: "x", done });
     expect(checklistProgress([item(true), item(true), item(true), item(false)])).toEqual({ done: 3, total: 4 });
     expect(checklistProgress([item(false)])).toEqual({ done: 0, total: 1 });
+  });
+});
+
+describe("checklistProgress with bad data", () => {
+  it("treats a missing or non-array checklist as no todos", () => {
+    expect(checklistProgress(undefined as unknown as ChecklistItem[])).toBeNull();
+    expect(checklistProgress({} as unknown as ChecklistItem[])).toBeNull();
+  });
+
+  it("skips entries that are not todos", () => {
+    const rows = [null, { text: "a", done: true }, "x"] as unknown as ChecklistItem[];
+    expect(checklistProgress(rows)).toEqual({ done: 1, total: 1 });
+    expect(checklistProgress([null] as unknown as ChecklistItem[])).toBeNull();
+  });
+});
+
+describe("featureDropPatch from a milestone to Myöhemmin", () => {
+  it("shapes an idea-stage feature so it lands in Myöhemmin, not Ideat", () => {
+    expect(featureDropPatch({ milestone_id: "m1", stage: "idea" }, { kind: "later" })).toEqual({
+      patch: { milestone_id: null, stage: "shaped" },
+      redirected: false,
+    });
+  });
+
+  it("leaves other stages to the database", () => {
+    expect(featureDropPatch({ milestone_id: "m1", stage: "planned" }, { kind: "later" })).toEqual({
+      patch: { milestone_id: null },
+      redirected: false,
+    });
+  });
+});
+
+describe("liveTagIds", () => {
+  const tags = [tag({ id: "a", kind: "area" }), tag({ id: "b", kind: "label" })];
+
+  it("keeps only ids that still exist with the wanted kind", () => {
+    expect(liveTagIds(["a", "b", "gone"], tags, "area")).toEqual(["a"]);
+    expect(liveTagIds(["a", "b"], tags, "label")).toEqual(["b"]);
+    expect(liveTagIds([], tags, "area")).toEqual([]);
   });
 });
 

@@ -28,6 +28,7 @@ import {
   milestoneProgress,
   planSections,
   shortDateFi,
+  tagsOfKind,
   ticketKey,
   type Feature,
   type PlanDropTarget,
@@ -39,7 +40,7 @@ import { GuideCard, useGuide } from "./guide-card";
 import { MilestoneSummary } from "./milestone-summary";
 import { useProject } from "./project-workspace";
 import { ChecklistCount } from "./checklist";
-import { AreaChip, TypeIcon } from "./ticket-card";
+import { AreaChip, TagChip, TypeIcon } from "./ticket-card";
 import { AddInput, AddTicketButton, Hint, ProgressBar, ToneChip, ToneDot, inputClass, primaryButton } from "./ui";
 import { useLocalStorage } from "./use-local-storage";
 
@@ -438,8 +439,10 @@ function FeatureRow({
 
 /** One ticket in the outline: open it from the title, move it along from the status. */
 function TicketRow({ ticket }: { ticket: Ticket }) {
-  const { project, openTicket, updateTicket } = useProject();
+  const { project, tags, openTicket, updateTicket } = useProject();
   const done = ticket.status === "done";
+  const areas = tagsOfKind(tags, "area").filter((tag) => ticket.tag_ids.includes(tag.id));
+  const labels = tagsOfKind(tags, "label").filter((tag) => ticket.tag_ids.includes(tag.id));
   return (
     <li className="flex items-center gap-2 border-b border-[#f6f6fa] px-3 py-1.5 last:border-b-0">
       <ToneDot tone={STATUS_TONE[ticket.status]} label={labelOf(ALL_STATUSES, ticket.status)} />
@@ -454,6 +457,18 @@ function TicketRow({ ticket }: { ticket: Ticket }) {
       >
         {ticket.title}
       </button>
+      {(areas.length > 0 || labels.length > 0) && (
+        <span className="flex shrink-0 items-center gap-1">
+          {areas.map((tag) => (
+            <AreaChip key={tag.id} name={tag.name} color={tag.color} />
+          ))}
+          <span className="hidden items-center gap-1 sm:flex">
+            {labels.map((tag) => (
+              <TagChip key={tag.id} name={tag.name} color={tag.color} />
+            ))}
+          </span>
+        </span>
+      )}
       <ChecklistCount items={ticket.checklist} />
       <select
         aria-label={`Tila: ${ticketKey(project, ticket)}`}

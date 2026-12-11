@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Check, X } from "lucide-react";
 import { TICKET_DIALOG_GUIDE } from "@/lib/project-guide";
 import { TONES } from "@/lib/project-colors";
-import { ALL_STATUSES, TICKET_TYPES, labelOf, textToDoc, type TicketType } from "@/lib/projects";
+import { ALL_STATUSES, TICKET_TYPES, labelOf, liveTagIds, textToDoc, type TicketType } from "@/lib/projects";
 import { useProject, type NewTicketPreset } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
 import { Dialog, Field, ghostButton, inputClass, primaryButton } from "./ui";
@@ -15,7 +15,7 @@ import { Dialog, Field, ghostButton, inputClass, primaryButton } from "./ui";
  * from (a feature, a milestone, a kanban column) decides the rest.
  */
 export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; onClose: () => void }) {
-  const { features, milestones, createTicket } = useProject();
+  const { features, milestones, tags, createTicket } = useProject();
   const [title, setTitle] = useState("");
   const [type, setType] = useState<TicketType>("feature");
   const [notes, setNotes] = useState("");
@@ -45,7 +45,8 @@ export function NewTicketDialog({ preset, onClose }: { preset: NewTicketPreset; 
       feature_id: preset.feature_id,
       milestone_id: preset.milestone_id,
       description: notes.trim() ? textToDoc(notes) : undefined,
-      tag_ids: areaIds,
+      // An area deleted or turned into a label while the dialog was open is not attached.
+      tag_ids: liveTagIds(areaIds, tags, "area"),
     });
     setSaving(false);
     // A failed create has already shown its error; keep what was typed.
