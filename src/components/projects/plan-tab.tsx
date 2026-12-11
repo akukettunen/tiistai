@@ -38,10 +38,11 @@ import {
 } from "@/lib/projects";
 import { GuideCard, useGuide } from "./guide-card";
 import { MilestoneSummary } from "./milestone-summary";
+import { NewFeatureDialog, type NewFeaturePreset } from "./new-feature-dialog";
 import { useProject } from "./project-workspace";
 import { ChecklistCount } from "./checklist";
 import { AreaChip, TagChip, TypeIcon } from "./ticket-card";
-import { AddInput, AddTicketButton, Hint, ProgressBar, ToneChip, ToneDot, inputClass, primaryButton } from "./ui";
+import { AddTicketButton, Hint, ProgressBar, ToneChip, ToneDot, inputClass, primaryButton } from "./ui";
 import { useLocalStorage } from "./use-local-storage";
 
 const LATER = "later";
@@ -72,11 +73,12 @@ function dropTarget(sectionId: string): PlanDropTarget {
  * feature's tickets. Features drag between sections to change their milestone.
  */
 export function PlanTab() {
-  const { project, milestones, features, tickets, updateFeature, createFeature, openMilestone, openFeature, notify } =
+  const { project, milestones, features, tickets, updateFeature, openMilestone, openFeature, notify } =
     useProject();
   const guide = useGuide("plan");
   const dndId = useId();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [newFeature, setNewFeature] = useState<NewFeaturePreset | null>(null);
   const [savedRaw, save] = useLocalStorage(`tiistai.plan.${project.id}`);
   const saved = useMemo(() => parseSaved(savedRaw), [savedRaw]);
   const sensors = useSensors(
@@ -174,11 +176,7 @@ export function PlanTab() {
                 </li>
               )}
               <li className="list-none">
-                <AddInput
-                  placeholder="Lisää feature…"
-                  hint={GUIDE.feature.hint}
-                  onAdd={(title) => void createFeature(title, { milestone_id: milestone.id })}
-                />
+                <AddTicketButton label="Feature" onClick={() => setNewFeature({ milestone_id: milestone.id })} />
               </li>
             </Section>
           ))}
@@ -196,11 +194,7 @@ export function PlanTab() {
           >
             {rows(sections.later, "later")}
             <li className="list-none">
-              <AddInput
-                placeholder="Lisää feature…"
-                hint={GUIDE.feature.hint}
-                onAdd={(title) => void createFeature(title, { stage: "shaped" })}
-              />
+              <AddTicketButton label="Feature" onClick={() => setNewFeature({ stage: "shaped" })} />
             </li>
           </Section>
 
@@ -213,11 +207,7 @@ export function PlanTab() {
           >
             {rows(sections.ideas, "ideas")}
             <li className="list-none">
-              <AddInput
-                placeholder="Uusi idea…"
-                hint={GUIDE.idea.hint}
-                onAdd={(title) => void createFeature(title, { stage: "idea" })}
-              />
+              <AddTicketButton label="Idea" onClick={() => setNewFeature({ stage: "idea" })} />
             </li>
           </Section>
         </div>
@@ -230,6 +220,8 @@ export function PlanTab() {
           ) : null}
         </DragOverlay>
       </DndContext>
+
+      {newFeature && <NewFeatureDialog preset={newFeature} onClose={() => setNewFeature(null)} />}
 
       {shippedCount > 0 && (
         <section className="mt-5">
