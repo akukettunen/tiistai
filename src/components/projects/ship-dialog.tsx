@@ -1,9 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { TONES } from "@/lib/project-colors";
 import { isFeatureFinished, openMilestones } from "@/lib/projects";
 import { useProject } from "./project-workspace";
 import { Dialog, ghostButton, primaryButton, selectClass } from "./ui";
+
+// "Needs attention", in the same amber as everywhere else in Projektit.
+const warningBox = { backgroundColor: TONES.amber.tint, borderColor: TONES.amber.strong, color: TONES.amber.text };
 
 /**
  * Confirms shipping a milestone. Says plainly what is not finished and asks
@@ -46,9 +50,9 @@ export function ShipDialog({ milestoneId, onClose }: { milestoneId: string; onCl
         </p>
 
         {unchecked.length > 0 && (
-          <div className="rounded-xl border border-[#f5d9a8] bg-[#fffaf0] px-3 py-2">
-            <p className="font-semibold text-[#92400e]">Checklistissä on {unchecked.length} tekemätöntä kohtaa:</p>
-            <ul className="mt-1 list-disc pl-5 text-[#92400e]">
+          <div className="rounded-xl border px-3 py-2" style={warningBox}>
+            <p className="font-semibold">Checklistissä on {unchecked.length} tekemätöntä kohtaa:</p>
+            <ul className="mt-1 list-disc pl-5">
               {unchecked.map((item, index) => (
                 <li key={index}>{item.text}</li>
               ))}
@@ -57,9 +61,9 @@ export function ShipDialog({ milestoneId, onClose }: { milestoneId: string; onCl
         )}
 
         {moves && (
-          <div className="rounded-xl border border-[#f5d9a8] bg-[#fffaf0] px-3 py-2">
-            <p className="font-semibold text-[#92400e]">Kesken jäävä työ siirtyy pois tästä milestonesta:</p>
-            <ul className="mt-1 list-disc pl-5 text-[#92400e]">
+          <div className="rounded-xl border px-3 py-2" style={warningBox}>
+            <p className="font-semibold">Kesken jäävä työ siirtyy pois tästä milestonesta:</p>
+            <ul className="mt-1 list-disc pl-5">
               {unfinished.map((feature) => (
                 <li key={feature.id}>{feature.title}</li>
               ))}

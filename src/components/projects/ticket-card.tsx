@@ -34,7 +34,7 @@ export function TagChip({ name, color }: { name: string; color: string }) {
 }
 
 export function TypeIcon({ type }: { type: Ticket["type"] }) {
-  if (type === "bug") return <Bug size={13} className="shrink-0 text-[#e5484d]" aria-label="Bugi" />;
+  if (type === "bug") return <Bug size={13} className="shrink-0" style={{ color: TONES.red.strong }} aria-label="Bugi" />;
   if (type === "chore") return <Wrench size={13} className="shrink-0 text-[#8b8998]" aria-label="Chore" />;
   return null;
 }
