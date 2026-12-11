@@ -13,6 +13,17 @@ import {
   type ItemRow,
 } from "@/lib/mcp/common";
 import {
+  FRONT_TICKET_FIELDS,
+  isTicketDone,
+  ticketBadge,
+  ticketColumn,
+  ticketCountsTowardWeek,
+  ticketLabel,
+  type FrontTicket,
+} from "@/lib/front-tickets";
+import { planValues } from "@/lib/mcp/project-helpers";
+import { resolveTicket } from "@/lib/mcp/project-tools";
+import {
   IN_PROGRESS_LIMIT,
   WEEK_ITEM_LIMIT,
   addDays,
@@ -42,13 +53,49 @@ async function reorder(table: string, ownerId: string, rows: { id: string }[], i
   );
 }
 
+/**
+ * Planned tickets as Etusivu sees them: not cancelled, planned for the week of
+ * `monday` or earlier, in projects that are neither on hold nor archived.
+ */
+async function plannedTickets(ownerId: string, monday: string): Promise<FrontTicket[]> {
+  const { data, error } = await db()
+    .from("tickets")
+    .select(FRONT_TICKET_FIELDS)
+    .eq("owner_id", ownerId)
+    .not("planned_week", "is", null)
+    .lte("planned_week", monday)
+    .neq("status", "cancelled")
+    .neq("project.phase", "on_hold")
+    .is("project.archived_at", null)
+    .order("planned_day", { ascending: true, nullsFirst: false })
+    .order("position")
+    .range(0, 999);
+  throwDb(error);
+  return (data ?? []) as unknown as FrontTicket[];
+}
+
+function describePlannedTicket(ticket: FrontTicket) {
+  return {
+    id: ticket.id,
+    key: ticketLabel(ticket),
+    title: ticket.title,
+    project_name: ticket.project.name,
+    status: ticket.status,
+    type: ticket.type,
+    priority: ticket.priority,
+    done: isTicketDone(ticket),
+    planned_week: ticket.planned_week,
+    planned_day: ticket.planned_day,
+  };
+}
+
 export function registerPlanningTools(server: McpServer, ownerId: string) {
   server.registerTool(
     "get_today",
     {
       title: "Get today",
       description:
-        "Today's plan (Europe/Helsinki date): items planned for today, left-over undone items (planned earlier this week or for last week).",
+        "Today's plan (Europe/Helsinki date): items planned for today, left-over undone items (planned earlier this week or for last week), and under tickets the project tickets planned for today and left over from earlier (same rules as Etusivu; on-hold and archived projects excluded).",
       inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -56,8 +103,9 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
       const today = todayIso();
       const monday = weekStart(today);
       const lastMonday = addDays(monday, -7);
-      const [ctx, planned, leftover] = await Promise.all([
+      const [ctx, tickets, planned, leftover] = await Promise.all([
         loadContext(ownerId),
+        plannedTickets(ownerId, monday),
         db().from("items").select(ITEM_FIELDS).eq("owner_id", ownerId).is("archived_at", null).eq("planned_day", today).order("position"),
         db()
           .from("items")
@@ -79,6 +127,12 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
         iso_week: isoWeekNumber(today),
         planned: plannedItems.map((item) => describeItem(item, ctx)),
         leftover: leftoverItems.map((item) => describeItem(item, ctx)),
+        tickets: {
+          planned: tickets.filter((t) => ticketColumn(t, today) === "today").map(describePlannedTicket),
+          leftover: tickets
+            .filter((t) => ticketColumn(t, today) === "week" && ticketBadge(t, today)?.tone === "warn")
+            .map(describePlannedTicket),
+        },
       });
     },
   );
@@ -87,7 +141,7 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
     "get_week",
     {
       title: "Get week",
-      description: `Week plan (Europe/Helsinki): items with planned_week = week, in-progress counts per active board, open Inbox count, and warnings (> ${WEEK_ITEM_LIMIT} planned items, > ${IN_PROGRESS_LIMIT} in progress on a board).`,
+      description: `Week plan (Europe/Helsinki): items with planned_week = week, project tickets planned for the week (for the current week also unfinished ones carried over from earlier weeks), in-progress counts per active board, open Inbox count, and warnings (> ${WEEK_ITEM_LIMIT} planned items and tickets, > ${IN_PROGRESS_LIMIT} in progress on a board).`,
       inputSchema: z
         .object({
           week: isoDate.optional().describe("Any date in the week (normalised to Monday); default this week"),
@@ -101,7 +155,8 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
       const activeBoards = [...ctx.boards.values()].filter((b) => !b.archived_at);
       const activeIds = activeBoards.map((b) => b.id);
 
-      const [planned, boardItems] = await Promise.all([
+      const [weekTickets, planned, boardItems] = await Promise.all([
+        plannedTickets(ownerId, monday),
         db().from("items").select(ITEM_FIELDS).eq("owner_id", ownerId).is("archived_at", null).eq("planned_week", monday).order("planned_day"),
         activeIds.length
           ? fetchAll<Pick<ItemRow, "id" | "board_id" | "column_values">>(
@@ -132,9 +187,17 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
 
       const inbox = boards.find((b) => b.board_name.trim().toLowerCase() === "inbox");
 
+      // Carry-over only makes sense for the week we are in.
+      const current = monday === weekStart(todayIso());
+      const tickets = weekTickets
+        .filter((t) => (current ? ticketCountsTowardWeek(t, monday) : t.planned_week === monday))
+        .map(describePlannedTicket);
+
       const warnings: string[] = [];
-      if (items.length > WEEK_ITEM_LIMIT) {
-        warnings.push(`${items.length} items planned for the week (limit ${WEEK_ITEM_LIMIT}).`);
+      if (items.length + tickets.length > WEEK_ITEM_LIMIT) {
+        warnings.push(
+          `${items.length} items and ${tickets.length} tickets planned for the week (limit ${WEEK_ITEM_LIMIT}).`,
+        );
       }
       for (const b of boards) {
         if (b.in_progress > IN_PROGRESS_LIMIT) {
@@ -147,6 +210,8 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
         iso_week: isoWeekNumber(monday),
         items,
         items_done: items.filter((i) => i.done).length,
+        tickets,
+        tickets_done: tickets.filter((t) => t.done).length,
         boards: boards.filter((b) => b.in_progress > 0 || b.open > 0),
         inbox_open: inbox?.open ?? null,
         warnings,
@@ -159,32 +224,43 @@ export function registerPlanningTools(server: McpServer, ownerId: string) {
     {
       title: "Plan item",
       description:
-        "Plan an item for a Helsinki date and/or week. planned_day also sets planned_week to that day's Monday; planned_week is normalised to its Monday. null clears (clearing planned_day keeps planned_week unless you clear it too).",
+        "Plan a board item (item_id) or a project ticket (ticket: id or key like EPE-12) for a Helsinki date and/or week. planned_day also sets planned_week to that day's Monday; planned_week is normalised to its Monday. null clears (clearing planned_day keeps planned_week unless you clear it too).",
       inputSchema: z
         .object({
-          item_id: uuid,
+          item_id: uuid.optional(),
+          ticket: z.string().min(4).max(40).optional().describe("Ticket id or key (e.g. EPE-12)"),
           planned_day: isoDate.nullable().optional(),
           planned_week: isoDate.nullable().optional(),
         })
         .strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ item_id, planned_day, planned_week }) => {
-      if (planned_day === undefined && planned_week === undefined) return fail("Give planned_day and/or planned_week.");
-      await owned(ownerId, "items", item_id);
-      const values: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (planned_day !== undefined) values.planned_day = planned_day;
-      if (planned_week !== undefined) values.planned_week = planned_week ? weekStart(planned_week) : null;
-      if (planned_day && planned_week && weekStart(planned_day) !== weekStart(planned_week)) {
-        return fail(`planned_day ${planned_day} is not in the week of ${weekStart(planned_week)}.`);
+    async ({ item_id, ticket, planned_day, planned_week }) => {
+      if ((item_id === undefined) === (ticket === undefined)) return fail("Give item_id or ticket (exactly one).");
+      let plan: Record<string, string | null>;
+      try {
+        plan = planValues({ planned_day, planned_week });
+      } catch (error) {
+        return fail((error as Error).message);
       }
-      if (planned_day && planned_week === null) {
-        return fail("planned_week cannot be cleared while setting planned_day.");
+      if (ticket !== undefined) {
+        const row = await resolveTicket(ownerId, ticket);
+        const { data, error } = await db()
+          .from("tickets")
+          .update(plan)
+          .eq("id", row.id)
+          .eq("owner_id", ownerId)
+          .select(FRONT_TICKET_FIELDS)
+          .single();
+        throwDb(error);
+        return ok(describePlannedTicket(data as unknown as FrontTicket));
       }
+      await owned(ownerId, "items", item_id!);
+      const values: Record<string, unknown> = { ...plan, updated_at: new Date().toISOString() };
       const { data, error } = await db()
         .from("items")
         .update(values)
-        .eq("id", item_id)
+        .eq("id", item_id!)
         .eq("owner_id", ownerId)
         .select(ITEM_FIELDS)
         .single();
