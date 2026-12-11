@@ -11,9 +11,11 @@ import {
   nextPosition,
   normalizeProjectKey,
   parseTicketKey,
+  shouldOfferShip,
   suggestProjectKey,
   ticketKey,
   ticketsByStatus,
+  type Feature,
   type Ticket,
 } from "./projects";
 
@@ -189,5 +191,53 @@ describe("fetchAllRows", () => {
     await expect(
       fetchAllRows(async () => ({ data: null, error: { message: "boom" } })),
     ).rejects.toThrow("boom");
+  });
+});
+
+describe("shouldOfferShip", () => {
+  const feature: Feature = {
+    id: "f",
+    owner_id: "o",
+    project_id: "p",
+    title: "F",
+    description: { type: "doc", content: [] },
+    stage: "building",
+    scope: "must",
+    position: 0,
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+
+  it("offers when every ticket is closed and at least one is done", () => {
+    const tickets = [
+      ticket({ feature_id: "f", status: "done" }),
+      ticket({ feature_id: "f", status: "cancelled" }),
+    ];
+    expect(shouldOfferShip(feature, tickets)).toBe(true);
+  });
+
+  it("does not offer while a ticket is open", () => {
+    const tickets = [
+      ticket({ feature_id: "f", status: "done" }),
+      ticket({ feature_id: "f", status: "in_review" }),
+    ];
+    expect(shouldOfferShip(feature, tickets)).toBe(false);
+  });
+
+  it("does not offer when every ticket was cancelled", () => {
+    expect(shouldOfferShip(feature, [ticket({ feature_id: "f", status: "cancelled" })])).toBe(false);
+  });
+
+  it("does not offer for a feature that is already shipped", () => {
+    const tickets = [ticket({ feature_id: "f", status: "done" })];
+    expect(shouldOfferShip({ ...feature, stage: "shipped" }, tickets)).toBe(false);
+  });
+
+  it("ignores other features' tickets", () => {
+    const tickets = [
+      ticket({ feature_id: "f", status: "done" }),
+      ticket({ feature_id: "other", status: "todo" }),
+    ];
+    expect(shouldOfferShip(feature, tickets)).toBe(true);
   });
 });

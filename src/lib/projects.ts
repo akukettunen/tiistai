@@ -255,6 +255,17 @@ export function featureProgress(featureId: string, tickets: Ticket[]): { done: n
   return { done, total };
 }
 
+/**
+ * True when a feature's tickets are all closed with at least one done, and the
+ * feature is not shipped yet: the moment to offer marking it shipped.
+ */
+export function shouldOfferShip(feature: Pick<Feature, "id" | "stage">, tickets: Ticket[]): boolean {
+  if (feature.stage === "shipped") return false;
+  const own = tickets.filter((ticket) => ticket.feature_id === feature.id);
+  const open = own.some((ticket) => ticket.status !== "done" && ticket.status !== "cancelled");
+  return !open && own.some((ticket) => ticket.status === "done");
+}
+
 /** The Done column shows tickets completed within this many days. */
 export const DONE_COLUMN_DAYS = 14;
 

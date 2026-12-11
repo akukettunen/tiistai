@@ -1,0 +1,136 @@
+"use client";
+
+import type { JSONContent } from "@tiptap/react";
+import { Trash2 } from "lucide-react";
+import { DocEditor } from "@/components/doc-editor";
+import {
+  ALL_STATUSES,
+  FEATURE_STAGES,
+  byPosition,
+  labelOf,
+  ticketKey,
+  type FeatureStage,
+  type RichText,
+} from "@/lib/projects";
+import { useProject } from "./project-workspace";
+import {
+  AddInput,
+  EditableTitle,
+  SidePanel,
+  dangerButton,
+  editorFrame,
+  selectClass,
+  useDebouncedSave,
+} from "./ui";
+
+export function FeaturePanel({ featureId }: { featureId: string }) {
+  const {
+    project,
+    features,
+    tickets,
+    updateFeature,
+    deleteFeature,
+    createTicket,
+    openTicket,
+    openFeature,
+  } = useProject();
+  const feature = features.find((f) => f.id === featureId);
+  const saveDescription = useDebouncedSave<JSONContent>((content) =>
+    void updateFeature(featureId, { description: content as RichText }),
+  );
+
+  if (!feature) return null;
+
+  const ownTickets = tickets.filter((t) => t.feature_id === feature.id).sort(byPosition);
+  // "planned" is driven by milestones; offer it only when it is already set.
+  const stages = FEATURE_STAGES.filter((s) => s.id !== "planned" || feature.stage === "planned");
+
+  function remove() {
+    const note = ownTickets.length
+      ? ` Sen ${ownTickets.length} tikettiä säilyvät ilman featurea.`
+      : "";
+    if (window.confirm(`Poistetaanko feature "${feature!.title}"?${note}`)) {
+      void deleteFeature(feature!.id);
+    }
+  }
+
+  return (
+    <SidePanel
+      label={`Feature: ${feature.title}`}
+      onClose={() => openFeature(null)}
+      header={<span className="text-xs font-semibold uppercase tracking-wide text-[#8b8998]">Feature</span>}
+    >
+      <div className="px-3 pt-3">
+        <EditableTitle value={feature.title} onSave={(title) => void updateFeature(feature.id, { title })} />
+      </div>
+
+      <div className="flex items-center gap-3 px-5 py-3">
+        <label className="flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">
+          Vaihe
+          <select
+            className={selectClass}
+            value={feature.stage}
+            onChange={(event) =>
+              void updateFeature(feature.id, { stage: event.target.value as FeatureStage })
+            }
+          >
+            {stages.map((stage) => (
+              <option key={stage.id} value={stage.id}>
+                {stage.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <section className="border-t border-[#f0f0f5] px-5 py-4">
+        <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">
+          Kuvaus: ongelma, milloin valmis, mitä jää pois
+        </h3>
+        <div className={editorFrame}>
+          <DocEditor content={feature.description as JSONContent} onChange={saveDescription} />
+        </div>
+      </section>
+
+      <section className="border-t border-[#f0f0f5] px-5 py-4">
+        <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Tiketit ({ownTickets.length})</h3>
+        {ownTickets.length > 0 && (
+          <ul className="mb-2 overflow-hidden rounded-xl border border-[#e5e5ec]">
+            {ownTickets.map((ticket) => (
+              <li key={ticket.id} className="border-b border-[#f0f0f5] last:border-b-0">
+                <button
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#fafafd]"
+                  onClick={() => openTicket(ticket.id)}
+                >
+                  <span className="shrink-0 font-mono text-[11px] text-[#8b8998]">
+                    {ticketKey(project, ticket)}
+                  </span>
+                  <span
+                    className={`min-w-0 flex-1 truncate ${
+                      ticket.status === "cancelled" ? "text-[#9997a5] line-through" : ""
+                    }`}
+                  >
+                    {ticket.title}
+                  </span>
+                  <span className="shrink-0 text-xs text-[#6e6c7d]">
+                    {labelOf(ALL_STATUSES, ticket.status)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <AddInput
+          placeholder="Lisää tiketti…"
+          onAdd={(title) => void createTicket({ title, feature_id: feature.id })}
+        />
+      </section>
+
+      <div className="border-t border-[#f0f0f5] px-5 py-3">
+        <button className={dangerButton} onClick={remove}>
+          <Trash2 size={15} /> Poista feature
+        </button>
+      </div>
+    </SidePanel>
+  );
+}

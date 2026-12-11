@@ -17,6 +17,7 @@ import {
   labelOf,
   nextPosition,
   parseTicketKey,
+  shouldOfferShip,
   ticketKey,
   type Feature,
   type Project,
@@ -27,6 +28,8 @@ import {
   type TicketType,
 } from "@/lib/projects";
 import { createClient } from "@/lib/supabase/client";
+import { FeaturePanel } from "./feature-panel";
+import { FeaturesTab } from "./features-tab";
 import { ProjectSettings } from "./project-settings";
 
 export type TicketView = "board" | "list";
@@ -270,6 +273,19 @@ export function ProjectWorkspace({
           ),
         );
       }
+      // Closing a feature's last open ticket: offer to mark the feature shipped.
+      const closed = data.status === "done" || data.status === "cancelled";
+      const wasClosed = previous.status === "done" || previous.status === "cancelled";
+      const feature = state.current.features.find((f) => f.id === data.feature_id);
+      if (closed && !wasClosed && feature) {
+        const after = state.current.tickets.map((t) => (t.id === id ? { ...t, status: data.status } : t));
+        if (shouldOfferShip(feature, after)) {
+          notify(`Kaikki tiketit valmiit: ${feature.title}`, {
+            label: "Merkitse julkaistuksi",
+            run: () => void updateFeature(feature.id, { stage: "shipped" }),
+          });
+        }
+      }
     }
 
     async function deleteTicket(id: string) {
@@ -404,7 +420,6 @@ export function ProjectWorkspace({
   // Used by the tabs added in later tasks.
   void view;
   void selectView;
-  void openFeatureId;
   void openTicketId;
 
   return (
@@ -460,11 +475,15 @@ export function ProjectWorkspace({
 
         <main className="min-h-0 flex-1 overflow-auto">
           {tab === "features" ? (
-            <p className="p-7 text-sm text-[#6e6c7d]">Featuret tulevat tähän.</p>
+            <FeaturesTab />
           ) : (
             <p className="p-7 text-sm text-[#6e6c7d]">Tiketit tulevat tähän.</p>
           )}
         </main>
+
+        {openFeatureId && features.some((f) => f.id === openFeatureId) && (
+          <FeaturePanel key={openFeatureId} featureId={openFeatureId} />
+        )}
 
         {settingsOpen && <ProjectSettings onClose={() => setSettingsOpen(false)} />}
 
