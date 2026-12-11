@@ -233,6 +233,15 @@ export function effectiveMilestoneId(
   return features.find((feature) => feature.id === ticket.feature_id)?.milestone_id ?? null;
 }
 
+/** A shipped milestone takes nothing new, so neither does a feature that sits in one. */
+export function inShippedMilestone(
+  feature: Pick<Feature, "milestone_id">,
+  milestones: Pick<Milestone, "id" | "shipped_at">[],
+): boolean {
+  if (feature.milestone_id === null) return false;
+  return milestones.some((m) => m.id === feature.milestone_id && m.shipped_at !== null);
+}
+
 /** Open milestones in roadmap order: by target date, undated last, then oldest first. */
 export function openMilestones(milestones: Milestone[]): Milestone[] {
   return milestones

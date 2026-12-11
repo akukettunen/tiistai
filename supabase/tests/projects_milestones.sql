@@ -221,6 +221,78 @@ begin
     raise exception 'ticket detached by feature delete should have no milestone_added_at';
   end if;
 
+  -- review fixes (20261212130000_harden_milestones.sql) ----------------------
+  declare
+    hs uuid; hfrom uuid; hto uuid; hx uuid; hf uuid; ho uuid; hm uuid; ht uuid; hl uuid;
+  begin
+    -- a ticket cannot enter a shipped milestone through a feature in it
+    insert into public.milestones (owner_id, project_id, name) values (owner, p, 'HS') returning id into hs;
+    insert into public.project_features (owner_id, project_id, title, stage, milestone_id)
+      values (owner, p, 'shipped f', 'shipped', hs) returning id into hf;
+    insert into public.project_features (owner_id, project_id, title) values (owner, p, 'other f') returning id into ho;
+    insert into public.tickets (owner_id, project_id, title, feature_id) values (owner, p, 'ht', ho) returning id into ht;
+    perform public.ship_milestone(hs);
+    failed := false;
+    begin insert into public.tickets (owner_id, project_id, title, feature_id) values (owner, p, 'late', hf);
+    exception when others then failed := sqlerrm like '%milestone is shipped%'; end;
+    if not failed then raise exception 'a ticket cannot be created under a feature in a shipped milestone'; end if;
+    failed := false;
+    begin update public.tickets set feature_id = hf where id = ht;
+    exception when others then failed := sqlerrm like '%milestone is shipped%'; end;
+    if not failed then raise exception 'a ticket cannot move to a feature in a shipped milestone'; end if;
+
+    -- only ship_milestone ships; un-ship and re-ship still work
+    insert into public.milestones (owner_id, project_id, name) values (owner, p, 'HX') returning id into hx;
+    failed := false;
+    begin update public.milestones set shipped_at = now() where id = hx;
+    exception when others then failed := true; end;
+    if not failed then raise exception 'shipped_at must not be writable directly'; end if;
+    failed := false;
+    begin insert into public.milestones (owner_id, project_id, name, shipped_at) values (owner, p, 'HY', now());
+    exception when others then failed := true; end;
+    if not failed then raise exception 'a milestone cannot be created shipped'; end if;
+    update public.milestones set shipped_at = null where id = hs;
+    update public.milestones set name = 'HS2' where id = hs;
+    perform public.ship_milestone(hs);
+    update public.milestones set name = 'HS3' where id = hs;
+    failed := false;
+    begin update public.milestones set shipped_at = now() where id = hx;
+    exception when others then failed := true; end;
+    if not failed then raise exception 'shipping one milestone must not unlock direct writes'; end if;
+
+    -- project_id is fixed
+    insert into public.tickets (owner_id, project_id, title, milestone_id) values (owner, p, 'hl', hx) returning id into hl;
+    failed := false;
+    begin update public.tickets set project_id = p2 where id = hl;
+    exception when others then failed := true; end;
+    if not failed then raise exception 'a ticket cannot move to another project'; end if;
+    failed := false;
+    begin update public.project_features set project_id = p2 where id = ho;
+    exception when others then failed := true; end;
+    if not failed then raise exception 'a feature cannot move to another project'; end if;
+
+    -- shipping into a target that has not started: carried-over work is not "added after start"
+    insert into public.milestones (owner_id, project_id, name) values (owner, p, 'From') returning id into hfrom;
+    insert into public.milestones (owner_id, project_id, name) values (owner, p, 'To') returning id into hto;
+    insert into public.project_features (owner_id, project_id, title, milestone_id) values (owner, p, 'moving a', hfrom) returning id into hm;
+    insert into public.tickets (owner_id, project_id, title, feature_id, status) values (owner, p, 'wip', hm, 'in_progress');
+    insert into public.project_features (owner_id, project_id, title, milestone_id) values (owner, p, 'moving b', hfrom) returning id into hm;
+    insert into public.tickets (owner_id, project_id, title, feature_id) values (owner, p, 'todo', hm);
+    insert into public.tickets (owner_id, project_id, title, milestone_id, status) values (owner, p, 'loose', hfrom, 'todo');
+    perform public.ship_milestone(hfrom, hto);
+    select started_at into ts from public.milestones where id = hto;
+    if ts is null then raise exception 'a target that receives in-progress work should be started'; end if;
+    if exists (
+      select 1 from public.tickets tk left join public.project_features f on f.id = tk.feature_id
+      where coalesce(f.milestone_id, tk.milestone_id) = hto and tk.milestone_added_at > ts
+    ) then raise exception 'carried-over tickets must not count as added after start'; end if;
+    -- a ticket added afterwards does count
+    insert into public.tickets (owner_id, project_id, title, feature_id) values (owner, p, 'new scope', hm) returning id into ht;
+    if (select milestone_added_at from public.tickets where id = ht) <= ts then
+      raise exception 'a ticket added after the move should count as added';
+    end if;
+  end;
+
   -- deleting the project removes its milestones
   delete from public.projects where id = p;
   if exists (select 1 from public.milestones where project_id = p) then raise exception 'project delete should cascade to milestones'; end if;

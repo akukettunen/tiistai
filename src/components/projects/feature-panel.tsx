@@ -7,6 +7,7 @@ import {
   ALL_STATUSES,
   FEATURE_STAGES,
   byPosition,
+  inShippedMilestone,
   labelOf,
   openMilestones,
   ticketKey,
@@ -165,10 +166,17 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
             ))}
           </ul>
         )}
-        <AddInput
-          placeholder="Lisää tiketti…"
-          onAdd={(title) => void createTicket({ title, feature_id: feature.id })}
-        />
+        {inShippedMilestone(feature, milestones) ? (
+          <p className="text-sm text-[#8b8998]">
+            Feature on julkaistussa milestonessa, joten siihen ei lisätä tikettejä. Tee jatkotyölle uusi
+            tiketti tai feature.
+          </p>
+        ) : (
+          <AddInput
+            placeholder="Lisää tiketti…"
+            onAdd={(title) => void createTicket({ title, feature_id: feature.id })}
+          />
+        )}
       </section>
 
       <div className="border-t border-[#f0f0f5] px-5 py-3">

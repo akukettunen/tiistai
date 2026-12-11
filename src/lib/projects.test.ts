@@ -25,6 +25,7 @@ import {
   countdown,
   countdownLabel,
   effectiveMilestoneId,
+  inShippedMilestone,
   errorText,
   shortDateFi,
   hasFilters,
@@ -615,5 +616,16 @@ describe("errorText", () => {
   it("translates the shipped-milestone refusal and passes other messages through", () => {
     expect(errorText("milestone is shipped")).toBe("Milestone on jo julkaistu.");
     expect(errorText("something else")).toBe("something else");
+  });
+});
+
+describe("inShippedMilestone", () => {
+  const open = milestone();
+  const shipped = milestone({ shipped_at: "2026-12-01T00:00:00Z" });
+
+  it("is true only for a feature whose milestone is shipped", () => {
+    expect(inShippedMilestone(feature({ milestone_id: shipped.id }), [open, shipped])).toBe(true);
+    expect(inShippedMilestone(feature({ milestone_id: open.id }), [open, shipped])).toBe(false);
+    expect(inShippedMilestone(feature({ milestone_id: null }), [open, shipped])).toBe(false);
   });
 });

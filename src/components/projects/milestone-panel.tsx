@@ -24,6 +24,7 @@ import {
   ghostButton,
   inputClass,
   primaryButton,
+  useDebouncedSave,
 } from "./ui";
 
 export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
@@ -43,6 +44,8 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
   const milestone = milestones.find((m) => m.id === milestoneId);
   const [shipping, setShipping] = useState(false);
   const [description, setDescription] = useState(milestone?.description ?? "");
+  // Flushes on unmount, so closing the panel with Esc right after typing keeps the text.
+  const saveDescription = useDebouncedSave<string>((value) => void updateMilestone(milestoneId, { description: value }));
 
   if (!milestone) return null;
   const shipped = milestone.shipped_at !== null;
@@ -122,9 +125,9 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
           aria-label="Kuvaus"
           value={description}
           readOnly={shipped}
-          onChange={(event) => setDescription(event.target.value)}
-          onBlur={() => {
-            if (description !== milestone.description) void updateMilestone(milestone.id, { description });
+          onChange={(event) => {
+            setDescription(event.target.value);
+            saveDescription(event.target.value);
           }}
         />
       </section>

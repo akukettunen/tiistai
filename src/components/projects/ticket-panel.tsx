@@ -8,6 +8,7 @@ import {
   ALL_STATUSES,
   PRIORITIES,
   TICKET_TYPES,
+  inShippedMilestone,
   openMilestones,
   ticketKey,
   type RichText,
@@ -135,7 +136,10 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
             onChange={(event) => void updateTicket(ticket.id, { feature_id: event.target.value || null })}
           >
             <option value="">Ei featurea</option>
-            {features.map((feature) => (
+            {/* A feature in a shipped milestone takes no new tickets; it is listed only as the current value. */}
+            {features
+              .filter((f) => f.id === ticket.feature_id || !inShippedMilestone(f, milestones))
+              .map((feature) => (
               <option key={feature.id} value={feature.id}>
                 {feature.title}
               </option>
