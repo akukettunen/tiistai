@@ -67,6 +67,16 @@ export function ticketCountsTowardWeek(ticket: Planned, monday: string): boolean
   return ticket.planned_week === monday || isCarriedOver(ticket, monday);
 }
 
+/** The plan as the ticket panel's switch shows it; "other" is a plan outside this week. */
+export function ticketPlan(
+  ticket: Pick<FrontTicket, "planned_week" | "planned_day">,
+  today: string,
+): "none" | "week" | "today" | "other" {
+  if (ticket.planned_day === today) return "today";
+  if (ticket.planned_week === null) return "none";
+  return ticket.planned_week === weekStart(today) ? "week" : "other";
+}
+
 export function ticketPlanPatch(
   column: "all" | "week" | "today",
   today: string,

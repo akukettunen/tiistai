@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   DndContext,
@@ -16,6 +17,18 @@ import { Archive, ChevronRight, Eye, EyeOff, Inbox, Search, X } from "lucide-rea
 import { AppTopBar } from "@/components/app-top-bar";
 import { createClient } from "@/lib/supabase/client";
 import {
+  FRONT_TICKET_FIELDS,
+  isTicketDone,
+  ticketBadge,
+  ticketColumn,
+  ticketCountsTowardWeek,
+  ticketHref,
+  ticketLabel,
+  ticketPlanPatch,
+  visibleTickets,
+  type FrontTicket,
+} from "@/lib/front-tickets";
+import {
   WEEK_ITEM_LIMIT,
   addDays,
   doneValuePatch,
@@ -25,6 +38,7 @@ import {
   weekStart,
 } from "@/lib/planning";
 import { ItemPanel, type PanelPatch } from "./item-panel";
+import { DraggableTicketCard, TICKET_DRAG_PREFIX, TicketCard } from "./ticket-card";
 import {
   AddForm,
   DraggableCard,
@@ -42,6 +56,7 @@ import {
 } from "./types";
 
 type ItemPatch = PanelPatch;
+type TicketPatch = Partial<Pick<FrontTicket, "status" | "planned_day" | "planned_week">>;
 type UndoEntry = { label: string; undo: () => Promise<void> };
 type Toast = { message: string; undoable: boolean };
 type Filters = { text: string; board: string; status: string; severity: string };
@@ -56,11 +71,13 @@ function isTypingTarget(target: EventTarget | null) {
 
 export function FrontPage({ data }: { data: FrontPageData }) {
   const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
   const { today, columns, boards, groups, userId } = data;
   const monday = weekStart(today);
   const lastMonday = addDays(monday, -7);
 
   const [items, setItems] = useState(data.items);
+  const [tickets, setTickets] = useState(data.tickets);
   const [busyItems, setBusyItems] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<Toast | null>(
     data.loadError ? { message: data.loadError, undoable: false } : null,
@@ -220,6 +237,43 @@ export function FrontPage({ data }: { data: FrontPageData }) {
     notify(`Poistettu: ${item.title}`);
   }
 
+  // Project tickets: only planning and done change here; the rest is edited in the project.
+  async function updateTicket(ticket: FrontTicket, patch: TicketPatch, label?: string) {
+    const upsert = (next: FrontTicket) =>
+      setTickets((current) => current.map((t) => (t.id === next.id ? next : t)));
+    setBusy(ticket.id, true);
+    upsert({ ...ticket, ...patch });
+    const { data: row, error } = await supabase
+      .from("tickets")
+      .update(patch)
+      .eq("id", ticket.id)
+      .select(FRONT_TICKET_FIELDS)
+      .single();
+    setBusy(ticket.id, false);
+    if (error || !row) {
+      upsert(ticket);
+      notify(error?.message ?? "Tallennus epäonnistui");
+      return;
+    }
+    const saved = row as unknown as FrontTicket;
+    upsert(saved);
+    if (label) {
+      const previous: TicketPatch = {};
+      if ("status" in patch) previous.status = ticket.status;
+      // The DB trigger derives planned_week from planned_day, so restore both.
+      if ("planned_day" in patch || "planned_week" in patch) {
+        previous.planned_day = ticket.planned_day;
+        previous.planned_week = ticket.planned_week;
+      }
+      pushUndo({ label, undo: () => updateTicket(saved, previous) });
+    }
+  }
+
+  function toggleTicketDone(ticket: FrontTicket, done: boolean) {
+    const name = `${ticketLabel(ticket)} ${ticket.title}`;
+    void updateTicket(ticket, { status: done ? "done" : "todo" }, done ? `Valmis: ${name}` : `Avattu: ${name}`);
+  }
+
   function planFor(column: ColumnId): ItemPatch {
     if (column === "today") return { planned_day: today, planned_week: monday };
     if (column === "week") return { planned_day: null, planned_week: monday };
@@ -345,6 +399,50 @@ export function FrontPage({ data }: { data: FrontPageData }) {
         .length
     : 0;
   const filtering = Boolean(filters.text || filters.board || filters.status || filters.severity);
+
+  // Tickets sit beside items in the week and today columns, never in "Kaikki".
+  const shownTickets = visibleTickets(tickets, {
+    showDone,
+    text: filters.text,
+    itemFiltersActive: Boolean(filters.board || filters.status || filters.severity),
+  }).sort(
+    (a, b) => a.project.key.localeCompare(b.project.key) || a.position - b.position || a.number - b.number,
+  );
+  const weekCount = weekPlanned + tickets.filter((t) => ticketCountsTowardWeek(t, monday)).length;
+
+  type Entry =
+    | { kind: "item"; item: FrontItem; done: boolean; warn: boolean; day: string }
+    | { kind: "ticket"; ticket: FrontTicket; done: boolean; warn: boolean; day: string };
+
+  /** Items (already in column order) then tickets, merged by the column's own ordering. */
+  function entriesFor(column: ColumnId): Entry[] {
+    const entries: Entry[] = byColumn[column].map((item) => ({
+      kind: "item",
+      item,
+      done: isDone(item, columns),
+      warn: Boolean(badgeFor(item)?.tone),
+      day: item.planned_day ?? "9999",
+    }));
+    if (column === "all") return entries;
+    for (const ticket of shownTickets) {
+      if (ticketColumn(ticket, today) !== column) continue;
+      entries.push({
+        kind: "ticket",
+        ticket,
+        done: isTicketDone(ticket),
+        warn: Boolean(ticketBadge(ticket, today)?.tone),
+        day: ticket.planned_day ?? "9999",
+      });
+    }
+    return entries.sort(
+      (a, b) =>
+        Number(a.done) - Number(b.done) ||
+        (column === "week" ? Number(b.warn) - Number(a.warn) || a.day.localeCompare(b.day) : 0),
+    );
+  }
+  const activeTicket = activeId?.startsWith(TICKET_DRAG_PREFIX)
+    ? tickets.find((t) => t.id === activeId.slice(TICKET_DRAG_PREFIX.length))
+    : undefined;
   const activeItem = activeId ? items.find((i) => i.id === activeId) : undefined;
   const openItem = openId ? items.find((i) => i.id === openId) : undefined;
 
@@ -356,18 +454,30 @@ export function FrontPage({ data }: { data: FrontPageData }) {
 
   function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
-    const item = items.find((i) => i.id === event.active.id);
     const target = event.over?.id as ColumnId | undefined;
-    if (!item || !target || columnOf(item) === target) return;
     const labels: Record<ColumnId, string> = {
       all: "Poistettu suunnitelmasta",
       week: "Siirretty tälle viikolle",
       today: "Siirretty tälle päivälle",
     };
+    const dragId = String(event.active.id);
+    if (dragId.startsWith(TICKET_DRAG_PREFIX)) {
+      const ticket = tickets.find((t) => t.id === dragId.slice(TICKET_DRAG_PREFIX.length));
+      if (!ticket || !target || ticketColumn(ticket, today) === target) return;
+      void updateTicket(
+        ticket,
+        ticketPlanPatch(target, today),
+        `${labels[target]}: ${ticketLabel(ticket)} ${ticket.title}`,
+      );
+      return;
+    }
+    const item = items.find((i) => i.id === dragId);
+    if (!item || !target || columnOf(item) === target) return;
     void updateItem(item, planFor(target), `${labels[target]}: ${item.title}`);
   }
 
-  function renderCards(list: FrontItem[]) {
+  function renderCards(column: ColumnId) {
+    const list = entriesFor(column);
     if (list.length === 0) {
       return (
         <li className="list-none px-2 py-6 text-center text-xs text-[#9997a5]">
@@ -375,19 +485,30 @@ export function FrontPage({ data }: { data: FrontPageData }) {
         </li>
       );
     }
-    return list.map((item) => (
-      <DraggableCard
-        key={item.id}
-        item={item}
-        board={boardsById.get(item.board_id)}
-        columns={columns}
-        busy={busyItems.has(item.id)}
-        badge={badgeFor(item)}
-        onToggle={toggleDone}
-        onArchive={archiveItem}
-        onOpen={(i) => setOpenId(i.id)}
-      />
-    ));
+    return list.map((entry) =>
+      entry.kind === "ticket" ? (
+        <DraggableTicketCard
+          key={entry.ticket.id}
+          ticket={entry.ticket}
+          busy={busyItems.has(entry.ticket.id)}
+          badge={ticketBadge(entry.ticket, today)}
+          onToggle={toggleTicketDone}
+          onOpen={(t) => router.push(ticketHref(t))}
+        />
+      ) : (
+        <DraggableCard
+          key={entry.item.id}
+          item={entry.item}
+          board={boardsById.get(entry.item.board_id)}
+          columns={columns}
+          busy={busyItems.has(entry.item.id)}
+          badge={badgeFor(entry.item)}
+          onToggle={toggleDone}
+          onArchive={archiveItem}
+          onOpen={(i) => setOpenId(i.id)}
+        />
+      ),
+    );
   }
 
   function addFormFor(column: ColumnId) {
@@ -533,29 +654,29 @@ export function FrontPage({ data }: { data: FrontPageData }) {
               onAdd={() => setAdding(adding === "all" ? null : "all")}
               addForm={addFormFor("all")}
             >
-              {renderCards(byColumn.all)}
+              {renderCards("all")}
             </KanbanColumn>
             <KanbanColumn
               id="week"
               title="Tämä viikko"
               subtitle={`${shortDateFi(monday)}–${shortDateFi(addDays(monday, 6))}`}
-              count={`${weekPlanned}/${WEEK_ITEM_LIMIT}`}
-              warn={weekPlanned > WEEK_ITEM_LIMIT}
+              count={`${weekCount}/${WEEK_ITEM_LIMIT}`}
+              warn={weekCount > WEEK_ITEM_LIMIT}
               className="order-2"
               onAdd={() => setAdding(adding === "week" ? null : "week")}
               addForm={addFormFor("week")}
             >
-              {renderCards(byColumn.week)}
+              {renderCards("week")}
             </KanbanColumn>
             <KanbanColumn
               id="today"
               title="Tänään"
-              count={String(byColumn.today.length)}
+              count={String(entriesFor("today").length)}
               className="order-1 lg:order-3"
               onAdd={() => setAdding(adding === "today" ? null : "today")}
               addForm={addFormFor("today")}
             >
-              {renderCards(byColumn.today)}
+              {renderCards("today")}
             </KanbanColumn>
           </div>
           <DragOverlay>
@@ -568,6 +689,14 @@ export function FrontPage({ data }: { data: FrontPageData }) {
                 badge={badgeFor(activeItem)}
                 onToggle={() => {}}
                 onArchive={() => {}}
+                dragging
+              />
+            ) : activeTicket ? (
+              <TicketCard
+                ticket={activeTicket}
+                busy={false}
+                badge={ticketBadge(activeTicket, today)}
+                onToggle={() => {}}
                 dragging
               />
             ) : null}

@@ -7,7 +7,8 @@ import {
   type FrontGroup,
   type FrontItem,
 } from "@/components/front-page/types";
-import { todayIso, type PlanningColumn } from "@/lib/planning";
+import { FRONT_TICKET_FIELDS, ticketColumn, type FrontTicket } from "@/lib/front-tickets";
+import { todayIso, weekStart, type PlanningColumn } from "@/lib/planning";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function Home() {
@@ -15,7 +16,8 @@ export default async function Home() {
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) redirect("/auth");
 
-  const [boards, columns, groups, items, automations] = await Promise.all([
+  const today = todayIso();
+  const [boards, columns, groups, items, automations, tickets] = await Promise.all([
     supabase
       .from("boards")
       .select("id, name, color, position")
@@ -29,6 +31,17 @@ export default async function Home() {
     supabase
       .from("board_automations")
       .select("board_id, trigger_column_id, trigger_value, target_group_id, enabled"),
+    // Planned tickets of active projects, up to this week; older ones matter only while unfinished.
+    supabase
+      .from("tickets")
+      .select(FRONT_TICKET_FIELDS)
+      .not("planned_week", "is", null)
+      .lte("planned_week", weekStart(today))
+      .neq("status", "cancelled")
+      .neq("project.phase", "on_hold")
+      .is("project.archived_at", null)
+      .order("position")
+      .range(0, 999),
   ]);
 
   const loadError =
@@ -37,18 +50,20 @@ export default async function Home() {
     groups.error?.message ??
     items.error?.message ??
     automations.error?.message ??
+    tickets.error?.message ??
     null;
 
   return (
     <FrontPage
       data={{
         userId: authData.user.id,
-        today: todayIso(),
+        today,
         boards: (boards.data ?? []) as FrontBoard[],
         groups: (groups.data ?? []) as FrontGroup[],
         columns: (columns.data ?? []) as PlanningColumn[],
         items: (items.data ?? []) as FrontItem[],
         automations: (automations.data ?? []) as FrontAutomation[],
+        tickets: ((tickets.data ?? []) as unknown as FrontTicket[]).filter((t) => ticketColumn(t, today) !== null),
         loadError,
       }}
     />

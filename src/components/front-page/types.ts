@@ -1,3 +1,4 @@
+import type { FrontTicket } from "@/lib/front-tickets";
 import type { PlanningColumn, PlanningItem } from "@/lib/planning";
 
 export type FrontBoard = {
@@ -31,6 +32,8 @@ export type FrontPageData = {
   groups: FrontGroup[];
   columns: PlanningColumn[];
   items: FrontItem[];
+  /** Planned project tickets shown in the week and today columns. */
+  tickets: FrontTicket[];
   automations: FrontAutomation[];
   loadError: string | null;
 };

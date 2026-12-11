@@ -16,6 +16,8 @@ import {
   type TicketStatus,
   type TicketType,
 } from "@/lib/projects";
+import { ticketPlan, ticketPlanPatch } from "@/lib/front-tickets";
+import { weekStart } from "@/lib/planning";
 import { useProject } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
 import {
@@ -30,7 +32,7 @@ import {
 } from "./ui";
 
 export function TicketPanel({ ticketId }: { ticketId: string }) {
-  const { project, features, tickets, milestones, updateTicket, deleteTicket, setTicketTags, openTicket, notify } =
+  const { project, features, tickets, milestones, today, updateTicket, deleteTicket, setTicketTags, openTicket, notify } =
     useProject();
   const ticket = tickets.find((t) => t.id === ticketId);
   const saveDescription = useDebouncedSave<JSONContent>((content) =>
@@ -39,6 +41,7 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
 
   if (!ticket) return null;
   const key = ticketKey(project, ticket);
+  const plan = ticketPlan(ticket, today);
   const feature = features.find((f) => f.id === ticket.feature_id);
   const featureMilestone = milestones.find((m) => m.id === feature?.milestone_id);
   // A shipped milestone takes nothing new; it is listed only when it is the current value.
@@ -166,6 +169,46 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
               ))}
             </select>
           )}
+        </Row>
+        <Row label="Suunnitelma">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-grid grid-cols-3 gap-1 rounded-lg bg-[#f2f2f7] p-0.5">
+              {(
+                [
+                  ["all", "none", "Ei"],
+                  ["week", "week", "Tämä viikko"],
+                  ["today", "today", "Tänään"],
+                ] as const
+              ).map(([column, value, text]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={plan === value}
+                  onClick={() => {
+                    if (plan !== value) void updateTicket(ticket.id, ticketPlanPatch(column, today));
+                  }}
+                  className={`h-7 rounded-md px-2.5 text-xs font-semibold ${
+                    plan === value ? "bg-white text-[#29283a] shadow-sm" : "text-[#6e6c7d] hover:text-[#29283a]"
+                  }`}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+            <input
+              type="date"
+              aria-label="Suunniteltu päivä"
+              className={`${inputClass} w-auto`}
+              value={ticket.planned_day ?? ""}
+              onChange={(event) => {
+                const day = event.target.value;
+                void updateTicket(
+                  ticket.id,
+                  day ? { planned_day: day, planned_week: weekStart(day) } : { planned_day: null },
+                );
+              }}
+            />
+          </div>
         </Row>
         <Row label="Tagit">
           <TagPicker selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />

@@ -5,6 +5,7 @@ import {
   ticketColumn,
   ticketCountsTowardWeek,
   ticketHref,
+  ticketPlan,
   ticketPlanPatch,
   visibleTickets,
   type FrontTicket,
@@ -146,5 +147,19 @@ describe("visibleTickets", () => {
 describe("ticketHref", () => {
   it("opens the ticket in its project", () => {
     expect(ticketHref(ticket())).toBe("/projects/EPE?tab=tickets&ticket=EPE-12");
+  });
+});
+
+describe("ticketPlan", () => {
+  it("names the plan the ticket panel shows", () => {
+    expect(ticketPlan(ticket({ planned_week: null }), TODAY)).toBe("none");
+    expect(ticketPlan(ticket(), TODAY)).toBe("week");
+    expect(ticketPlan(ticket({ planned_day: "2026-12-11" }), TODAY)).toBe("week");
+    expect(ticketPlan(ticket({ planned_day: TODAY }), TODAY)).toBe("today");
+  });
+
+  it("is other for a plan outside this week", () => {
+    expect(ticketPlan(ticket({ planned_week: LAST_MONDAY }), TODAY)).toBe("other");
+    expect(ticketPlan(ticket({ planned_week: NEXT_MONDAY, planned_day: "2026-12-15" }), TODAY)).toBe("other");
   });
 });
