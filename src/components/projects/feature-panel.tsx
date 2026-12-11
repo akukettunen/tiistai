@@ -3,11 +3,14 @@
 import type { JSONContent } from "@tiptap/react";
 import { Trash2 } from "lucide-react";
 import { DocEditor } from "@/components/doc-editor";
+import { GUIDE } from "@/lib/project-guide";
+import { STAGE_TONE, STATUS_TONE } from "@/lib/project-colors";
 import {
   ALL_STATUSES,
   FEATURE_STAGES,
   byPosition,
   inShippedMilestone,
+  isEmptyDoc,
   labelOf,
   openMilestones,
   ticketKey,
@@ -15,11 +18,15 @@ import {
   type FeatureStage,
   type RichText,
 } from "@/lib/projects";
+import { Breadcrumb } from "./breadcrumb";
 import { useProject } from "./project-workspace";
 import {
   AddTicketButton,
   EditableTitle,
+  Hint,
   SidePanel,
+  ToneChip,
+  ToneDot,
   dangerButton,
   editorFrame,
   selectClass,
@@ -37,6 +44,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
     newTicket,
     openTicket,
     openFeature,
+    openMilestone,
   } = useProject();
   const feature = features.find((f) => f.id === featureId);
   const saveDescription = useDebouncedSave<JSONContent>((content) =>
@@ -55,6 +63,8 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
     ...openMilestones(milestones),
   ];
 
+  const milestone = milestones.find((m) => m.id === feature.milestone_id);
+
   function remove() {
     const note = ownTickets.length
       ? ` Sen ${ownTickets.length} tikettiä säilyvät ilman featurea.`
@@ -68,7 +78,23 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
     <SidePanel
       label={`Feature: ${feature.title}`}
       onClose={() => openFeature(null)}
-      header={<span className="text-xs font-semibold uppercase tracking-wide text-[#8b8998]">Feature</span>}
+      header={
+        <Breadcrumb
+          crumbs={[
+            milestone
+              ? {
+                  key: "milestone",
+                  label: milestone.name,
+                  onOpen: () => {
+                    openFeature(null);
+                    openMilestone(milestone.id);
+                  },
+                }
+              : { key: "milestone", label: feature.stage === "idea" ? "Ideat" : "Myöhemmin" },
+            { key: "feature", label: "Feature" },
+          ]}
+        />
+      }
     >
       <div className="px-3 pt-3">
         <EditableTitle value={feature.title} onSave={(title) => void updateFeature(feature.id, { title })} />
@@ -77,6 +103,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
         <label className="flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">
           Vaihe
+          <ToneDot tone={STAGE_TONE[feature.stage]} label={labelOf(FEATURE_STAGES, feature.stage)} />
           <select
             className={selectClass}
             value={feature.stage}
@@ -130,9 +157,10 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
       </div>
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
-        <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">
-          Kuvaus: ongelma, milloin valmis, mitä jää pois
-        </h3>
+        <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>
+        {isEmptyDoc(feature.description) && (
+          <Hint className="mb-2">{feature.stage === "idea" ? GUIDE.idea.good : GUIDE.feature.good}</Hint>
+        )}
         <div className={editorFrame}>
           <DocEditor content={feature.description as JSONContent} onChange={saveDescription} />
         </div>
@@ -158,9 +186,7 @@ export function FeaturePanel({ featureId }: { featureId: string }) {
                   >
                     {ticket.title}
                   </span>
-                  <span className="shrink-0 text-xs text-[#6e6c7d]">
-                    {labelOf(ALL_STATUSES, ticket.status)}
-                  </span>
+                  <ToneChip tone={STATUS_TONE[ticket.status]}>{labelOf(ALL_STATUSES, ticket.status)}</ToneChip>
                 </button>
               </li>
             ))}

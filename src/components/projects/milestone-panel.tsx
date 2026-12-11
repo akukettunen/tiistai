@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Rocket, Trash2, Undo2, X } from "lucide-react";
 import { helsinkiDate } from "@/lib/planning";
+import { GUIDE } from "@/lib/project-guide";
+import { STAGE_TONE, STATUS_TONE } from "@/lib/project-colors";
 import {
   ALL_STATUSES,
   FEATURE_STAGES,
@@ -13,6 +15,7 @@ import {
   ticketKey,
   type ChecklistItem,
 } from "@/lib/projects";
+import { Breadcrumb } from "./breadcrumb";
 import { useProject } from "./project-workspace";
 import { MilestoneSummary } from "./milestone-summary";
 import { ShipDialog } from "./ship-dialog";
@@ -20,7 +23,9 @@ import {
   AddInput,
   AddTicketButton,
   EditableTitle,
+  Hint,
   SidePanel,
+  ToneChip,
   dangerButton,
   ghostButton,
   inputClass,
@@ -61,7 +66,7 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
   }
 
   function remove() {
-    const note = ownFeatures.length || looseTickets.length ? " Sen featuret siirtyvät Myöhemmin-sarakkeeseen." : "";
+    const note = ownFeatures.length || looseTickets.length ? " Sen featuret siirtyvät Myöhemmin-osioon." : "";
     if (window.confirm(`Poistetaanko milestone "${milestone!.name}"?${note} Featureita tai tikettejä ei poisteta.`)) {
       void deleteMilestone(milestone!.id);
     }
@@ -72,9 +77,16 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
       label={`Milestone: ${milestone.name}`}
       onClose={() => openMilestone(null)}
       header={
-        <span className="text-xs font-semibold uppercase tracking-wide text-[#8b8998]">
-          Milestone{shipped && ` · julkaistu ${shortDateFi(helsinkiDate(milestone.shipped_at!))}`}
-        </span>
+        <Breadcrumb
+          crumbs={[
+            {
+              key: "milestone",
+              label: shipped
+                ? `Milestone · julkaistu ${shortDateFi(helsinkiDate(milestone.shipped_at!))}`
+                : "Milestone",
+            },
+          ]}
+        />
       }
     >
       <div className="px-3 pt-3">
@@ -121,6 +133,7 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>
+        {!shipped && description.trim() === "" && <Hint className="mb-2">{GUIDE.milestone.good}</Hint>}
         <textarea
           className={`${inputClass} h-20 py-2`}
           aria-label="Kuvaus"
@@ -137,7 +150,7 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Featuret ({ownFeatures.length})</h3>
         {ownFeatures.length === 0 ? (
           <p className="text-sm text-[#8b8998]">
-            Ei featureita. Raahaa niitä tähän Roadmapissa tai valitse milestone featuren paneelista.
+            Ei featureita. Raahaa niitä tähän Suunnitelmassa tai valitse milestone featuren paneelista.
           </p>
         ) : (
           <ul className="overflow-hidden rounded-xl border border-[#e5e5ec]">
@@ -157,10 +170,12 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
                       {feature.scope === "must" ? "Must" : "Nice"}
                     </span>
                     <span className="min-w-0 flex-1 truncate">{feature.title}</span>
-                    <span className="shrink-0 text-xs text-[#6e6c7d]">
-                      {labelOf(FEATURE_STAGES, feature.stage)}
-                      {progress.total > 0 && ` · ${progress.done}/${progress.total}`}
-                    </span>
+                    {progress.total > 0 && (
+                      <span className="shrink-0 text-xs tabular-nums text-[#6e6c7d]">
+                        {progress.done}/{progress.total}
+                      </span>
+                    )}
+                    <ToneChip tone={STAGE_TONE[feature.stage]}>{labelOf(FEATURE_STAGES, feature.stage)}</ToneChip>
                   </button>
                 </li>
               );
@@ -189,7 +204,7 @@ export function MilestonePanel({ milestoneId }: { milestoneId: string }) {
                   >
                     {ticket.title}
                   </span>
-                  <span className="shrink-0 text-xs text-[#6e6c7d]">{labelOf(ALL_STATUSES, ticket.status)}</span>
+                  <ToneChip tone={STATUS_TONE[ticket.status]}>{labelOf(ALL_STATUSES, ticket.status)}</ToneChip>
                 </button>
               </li>
             ))}

@@ -4,11 +4,15 @@ import type { JSONContent } from "@tiptap/react";
 import { useState, type ReactNode } from "react";
 import { Ban, ExternalLink, Trash2 } from "lucide-react";
 import { DocEditor } from "@/components/doc-editor";
+import { GUIDE } from "@/lib/project-guide";
+import { STATUS_TONE } from "@/lib/project-colors";
 import {
   ALL_STATUSES,
   PRIORITIES,
   TICKET_TYPES,
   inShippedMilestone,
+  isEmptyDoc,
+  labelOf,
   openMilestones,
   ticketKey,
   type RichText,
@@ -18,11 +22,14 @@ import {
 } from "@/lib/projects";
 import { ticketPlan, ticketPlanPatch } from "@/lib/front-tickets";
 import { weekStart } from "@/lib/planning";
+import { Breadcrumb, type Crumb } from "./breadcrumb";
 import { useProject } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
 import {
   EditableTitle,
+  Hint,
   SidePanel,
+  ToneDot,
   dangerButton,
   editorFrame,
   ghostButton,
@@ -32,8 +39,20 @@ import {
 } from "./ui";
 
 export function TicketPanel({ ticketId }: { ticketId: string }) {
-  const { project, features, tickets, milestones, today, updateTicket, deleteTicket, setTicketTags, openTicket, notify } =
-    useProject();
+  const {
+    project,
+    features,
+    tickets,
+    milestones,
+    today,
+    updateTicket,
+    deleteTicket,
+    setTicketTags,
+    openTicket,
+    openFeature,
+    openMilestone,
+    notify,
+  } = useProject();
   const ticket = tickets.find((t) => t.id === ticketId);
   const saveDescription = useDebouncedSave<JSONContent>((content) =>
     void updateTicket(ticketId, { description: content as RichText }),
@@ -59,6 +78,37 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
     }
   }
 
+  // The path to this ticket, leaving out the levels it does not have.
+  const milestone = featureMilestone ?? (feature ? undefined : milestones.find((m) => m.id === ticket.milestone_id));
+  const crumbs: Crumb[] = [];
+  if (milestone) {
+    crumbs.push({
+      key: "milestone",
+      label: milestone.name,
+      onOpen: () => {
+        openTicket(null);
+        openFeature(null);
+        openMilestone(milestone.id);
+      },
+    });
+  }
+  if (feature) {
+    crumbs.push({
+      key: "feature",
+      label: feature.title,
+      onOpen: () => {
+        openTicket(null);
+        openFeature(feature.id);
+      },
+    });
+  }
+  crumbs.push({
+    key: "ticket",
+    label: <span className="font-mono">{key}</span>,
+    title: "Kopioi avain",
+    onOpen: () => void copyKey(),
+  });
+
   function remove() {
     if (window.confirm(`Poistetaanko tiketti ${key} pysyvästi? Tätä ei voi perua.`)) {
       void deleteTicket(ticket!.id);
@@ -69,16 +119,7 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
     <SidePanel
       label={`Tiketti ${key}`}
       onClose={() => openTicket(null)}
-      header={
-        <button
-          type="button"
-          onClick={() => void copyKey()}
-          title="Kopioi avain"
-          className="rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold text-[#6e6c7d] hover:bg-[#f2f2f6]"
-        >
-          {key}
-        </button>
-      }
+      header={<Breadcrumb crumbs={crumbs} />}
     >
       <div className="px-3 pt-3">
         <EditableTitle value={ticket.title} onSave={(title) => void updateTicket(ticket.id, { title })} />
@@ -86,6 +127,8 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
 
       <dl className="divide-y divide-[#f0f0f5] px-5 py-2">
         <Row label="Status">
+          <span className="flex items-center gap-2">
+            <ToneDot tone={STATUS_TONE[ticket.status]} label={labelOf(ALL_STATUSES, ticket.status)} />
           <select
             className={selectClass}
             aria-label="Status"
@@ -100,6 +143,7 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
               </option>
             ))}
           </select>
+          </span>
         </Row>
         <Row label="Tyyppi">
           <select
@@ -248,6 +292,7 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
         <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Kuvaus</h3>
+        {isEmptyDoc(ticket.description) && <Hint className="mb-2">{GUIDE.ticket.good}</Hint>}
         <div className={editorFrame}>
           <DocEditor content={ticket.description as JSONContent} onChange={saveDescription} />
         </div>

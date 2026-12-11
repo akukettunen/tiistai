@@ -5,6 +5,7 @@ import {
   defaultTab,
   featureAreaIds,
   featureDropPatch,
+  isEmptyDoc,
   isExpanded,
   milestoneProgress,
   nowSummary,
@@ -335,6 +336,31 @@ describe("checklistProgress", () => {
     const item = (done: boolean) => ({ text: "x", done });
     expect(checklistProgress([item(true), item(true), item(true), item(false)])).toEqual({ done: 3, total: 4 });
     expect(checklistProgress([item(false)])).toEqual({ done: 0, total: 1 });
+  });
+});
+
+describe("isEmptyDoc", () => {
+  it("is true for a document with no text", () => {
+    expect(isEmptyDoc({ type: "doc", content: [] })).toBe(true);
+    expect(isEmptyDoc({ type: "doc", content: [{ type: "paragraph" }] })).toBe(true);
+    expect(isEmptyDoc({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "  " }] }] })).toBe(
+      true,
+    );
+  });
+
+  it("is false once any nested node has text", () => {
+    expect(isEmptyDoc(textToDoc("a"))).toBe(false);
+    expect(
+      isEmptyDoc({
+        type: "doc",
+        content: [
+          {
+            type: "bulletList",
+            content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "x" }] }] }],
+          },
+        ],
+      }),
+    ).toBe(false);
   });
 });
 

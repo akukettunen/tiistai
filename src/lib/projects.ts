@@ -569,6 +569,17 @@ export function checklistProgress(items: ChecklistItem[]): { done: number; total
   return { done: items.filter((item) => item.done).length, total: items.length };
 }
 
+/** Whether a Tiptap document has no text anywhere in it. */
+export function isEmptyDoc(doc: RichText): boolean {
+  function hasText(node: unknown): boolean {
+    if (typeof node !== "object" || node === null) return false;
+    const { text, content } = node as { text?: unknown; content?: unknown };
+    if (typeof text === "string" && text.trim() !== "") return true;
+    return Array.isArray(content) && content.some(hasText);
+  }
+  return !hasText(doc);
+}
+
 /** Plain text as a Tiptap document, one paragraph per non-empty line. */
 export function textToDoc(text: string): RichText {
   const lines = text
