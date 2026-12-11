@@ -171,7 +171,7 @@ export function TicketsTab({
       )}
 
       <div className="min-h-0 flex-1">
-        {view === "board" ? <Board tickets={filtered} /> : <TicketList tickets={filtered} />}
+        {view === "board" ? <Board tickets={filtered} filters={filters} /> : <TicketList tickets={filtered} />}
       </div>
     </div>
   );
@@ -181,8 +181,8 @@ export function TicketsTab({
 // Kanban
 // ---------------------------------------------------------------------------
 
-function Board({ tickets }: { tickets: Ticket[] }) {
-  const { tickets: allTickets, today, createTicket, updateTicket } = useProject();
+function Board({ tickets, filters }: { tickets: Ticket[]; filters: TicketFilters }) {
+  const { project, tickets: allTickets, today, createTicket, updateTicket, notify } = useProject();
   const dndId = useId();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
@@ -192,6 +192,14 @@ function Board({ tickets }: { tickets: Ticket[] }) {
   );
   const grouped = useMemo(() => ticketsByStatus(tickets), [tickets]);
   const active = activeId ? allTickets.find((t) => t.id === activeId) : null;
+
+  async function addTicket(title: string, status: TicketStatus) {
+    const created = await createTicket({ title, status });
+    // Say so when the active filters hide the new ticket; otherwise it looks like the add failed.
+    if (created && filterTickets([created], filters).length === 0) {
+      notify(`${ticketKey(project, created)} luotu. Suodatin piilottaa sen.`);
+    }
+  }
 
   function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
@@ -236,7 +244,7 @@ function Board({ tickets }: { tickets: Ticket[] }) {
                   )}
                   <AddInput
                     placeholder="Lisää tiketti…"
-                    onAdd={(title) => void createTicket({ title, status: status.id })}
+                    onAdd={(title) => void addTicket(title, status.id)}
                   />
                 </>
               }

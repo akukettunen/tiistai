@@ -266,6 +266,51 @@ export function shouldOfferShip(feature: Pick<Feature, "id" | "stage">, tickets:
   return !open && own.some((ticket) => ticket.status === "done");
 }
 
+// ---------------------------------------------------------------------------
+// Optimistic updates
+// ---------------------------------------------------------------------------
+
+/**
+ * Applies a saved ticket row to local state. Only fields the database owns are
+ * taken: a response can belong to an older request than the latest local edit,
+ * so copying the whole row would undo newer edits.
+ */
+export function mergeSaved(
+  local: Ticket,
+  saved: Pick<Ticket, "completed_at" | "planned_week" | "updated_at">,
+): Ticket {
+  return {
+    ...local,
+    completed_at: saved.completed_at,
+    planned_week: saved.planned_week,
+    updated_at: saved.updated_at,
+  };
+}
+
+/** Undoes a failed patch: restores only the patched keys, keeping other edits made since. */
+export function revertPatch<T extends object>(current: T, previous: T, patch: Partial<T>): T {
+  const next = { ...current };
+  for (const key of Object.keys(patch) as (keyof T)[]) next[key] = previous[key];
+  return next;
+}
+
+/**
+ * Whether the database moved the ticket's feature to "building" for this save.
+ * Its trigger fires only when status or feature_id is written.
+ */
+export function mirrorsBuilding(
+  patch: object,
+  saved: Pick<Ticket, "status" | "feature_id">,
+): boolean {
+  const touched = "status" in patch || "feature_id" in patch;
+  return touched && saved.status === "in_progress" && saved.feature_id !== null;
+}
+
+/** Puts a removed row back after a failed delete, keeping rows added since. */
+export function restoreRow<T extends { id: string }>(rows: T[], row: T): T[] {
+  return rows.some((existing) => existing.id === row.id) ? rows : [...rows, row];
+}
+
 /** The Done column shows tickets completed within this many days. */
 export const DONE_COLUMN_DAYS = 14;
 

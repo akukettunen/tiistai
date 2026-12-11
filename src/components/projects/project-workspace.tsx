@@ -15,8 +15,12 @@ import { AppTopBar } from "@/components/app-top-bar";
 import {
   PHASES,
   labelOf,
+  mergeSaved,
+  mirrorsBuilding,
   nextPosition,
   parseTicketKey,
+  restoreRow,
+  revertPatch,
   shouldOfferShip,
   ticketKey,
   type Feature,
@@ -125,10 +129,13 @@ export function ProjectWorkspace({
   const toastTimer = useRef<number | undefined>(undefined);
 
   // Latest state for mutations, so their callbacks stay stable.
-  const state = useRef({ project, features, tickets, tags });
+  const state = useRef({ project, features, tickets, tags, openTicketId });
   useEffect(() => {
-    state.current = { project, features, tickets, tags };
+    state.current = { project, features, tickets, tags, openTicketId };
   });
+  // Rows being deleted. A panel's pending description save flushes as the panel
+  // unmounts, before the state above reflects the delete; such saves are dropped.
+  const deleting = useRef(new Set<string>());
 
   const notify = useCallback((message: string, action?: ToastAction) => {
     window.clearTimeout(toastTimer.current);
@@ -193,25 +200,30 @@ export function ProjectWorkspace({
 
     async function updateFeature(id: string, patch: Partial<Feature>) {
       const previous = state.current.features.find((f) => f.id === id);
-      if (!previous) return;
+      if (!previous || deleting.current.has(id)) return;
       setFeatures((list) => list.map((f) => (f.id === id ? { ...f, ...patch } : f)));
       const { error } = await supabase.from("project_features").update(patch).eq("id", id);
       if (error) {
-        setFeatures((list) => list.map((f) => (f.id === id ? previous : f)));
+        setFeatures((list) => list.map((f) => (f.id === id ? revertPatch(f, previous, patch) : f)));
         notify(error.message);
       }
     }
 
     async function deleteFeature(id: string) {
-      const { features: previousFeatures, tickets: previousTickets } = state.current;
+      const removed = state.current.features.find((f) => f.id === id);
+      if (!removed) return;
+      const detached = state.current.tickets.filter((t) => t.feature_id === id).map((t) => t.id);
+      deleting.current.add(id);
       setOpenFeatureId((open) => (open === id ? null : open));
       setFeatures((list) => list.filter((f) => f.id !== id));
       // The database detaches the feature's tickets; mirror that here.
       setTickets((list) => list.map((t) => (t.feature_id === id ? { ...t, feature_id: null } : t)));
       const { error } = await supabase.from("project_features").delete().eq("id", id);
       if (error) {
-        setFeatures(previousFeatures);
-        setTickets(previousTickets);
+        // Put back only what this delete removed; later edits and new rows stay.
+        deleting.current.delete(id);
+        setFeatures((list) => restoreRow(list, removed));
+        setTickets((list) => list.map((t) => (detached.includes(t.id) ? { ...t, feature_id: id } : t)));
         notify(error.message);
       }
     }
@@ -250,23 +262,25 @@ export function ProjectWorkspace({
 
     async function updateTicket(id: string, patch: Partial<Omit<Ticket, "tag_ids">>) {
       const previous = state.current.tickets.find((t) => t.id === id);
-      if (!previous) return;
+      if (!previous || deleting.current.has(id)) return;
       setTickets((list) => list.map((t) => (t.id === id ? { ...t, ...patch } : t)));
       const { data, error } = await supabase
         .from("tickets")
         .update(patch)
         .eq("id", id)
         .select()
-        .single<Omit<Ticket, "tag_ids">>();
+        .maybeSingle<Omit<Ticket, "tag_ids">>();
+      // Deleted while the save was in flight: nothing to save or report.
+      if (deleting.current.has(id)) return;
       if (error || !data) {
-        setTickets((list) => list.map((t) => (t.id === id ? previous : t)));
+        setTickets((list) => list.map((t) => (t.id === id ? revertPatch<Ticket>(t, previous, patch) : t)));
         notify(error?.message ?? "Tallennus epäonnistui.");
         return;
       }
       // Take trigger-set fields (completed_at, planned_week) from the saved row.
-      setTickets((list) => list.map((t) => (t.id === id ? { ...data, tag_ids: t.tag_ids } : t)));
+      setTickets((list) => list.map((t) => (t.id === id ? mergeSaved(t, data) : t)));
       // The database moves the feature to "building"; mirror that here.
-      if (data.status === "in_progress" && data.feature_id) {
+      if (mirrorsBuilding(patch, data)) {
         setFeatures((list) =>
           list.map((f) =>
             f.id === data.feature_id && ["idea", "shaped", "planned"].includes(f.stage)
@@ -291,15 +305,18 @@ export function ProjectWorkspace({
     }
 
     async function deleteTicket(id: string) {
-      const previous = state.current.tickets;
-      setOpenTicketId((open) => {
-        if (open === id) setQueryParam("ticket", null);
-        return open === id ? null : open;
-      });
+      const removed = state.current.tickets.find((t) => t.id === id);
+      if (!removed) return;
+      deleting.current.add(id);
+      if (state.current.openTicketId === id) {
+        setOpenTicketId(null);
+        setQueryParam("ticket", null);
+      }
       setTickets((list) => list.filter((t) => t.id !== id));
       const { error } = await supabase.from("tickets").delete().eq("id", id);
       if (error) {
-        setTickets(previous);
+        deleting.current.delete(id);
+        setTickets((list) => restoreRow(list, removed));
         notify(error.message);
       }
     }
@@ -379,15 +396,21 @@ export function ProjectWorkspace({
     }
 
     async function deleteTag(id: string) {
-      const { tags: previousTags, tickets: previousTickets } = state.current;
+      const removed = state.current.tags.find((t) => t.id === id);
+      if (!removed) return;
+      const tagged = state.current.tickets.filter((t) => t.tag_ids.includes(id)).map((t) => t.id);
       setTags((list) => list.filter((t) => t.id !== id));
       setTickets((list) =>
         list.map((t) => (t.tag_ids.includes(id) ? { ...t, tag_ids: t.tag_ids.filter((x) => x !== id) } : t)),
       );
       const { error } = await supabase.from("project_tags").delete().eq("id", id);
       if (error) {
-        setTags(previousTags);
-        setTickets(previousTickets);
+        setTags((list) => restoreRow(list, removed).sort((a, b) => a.name.localeCompare(b.name, "fi")));
+        setTickets((list) =>
+          list.map((t) =>
+            tagged.includes(t.id) && !t.tag_ids.includes(id) ? { ...t, tag_ids: [...t.tag_ids, id] } : t,
+          ),
+        );
         notify(error.message);
       }
     }

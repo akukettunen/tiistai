@@ -7,6 +7,10 @@ import {
   fetchAllRows,
   filterTickets,
   isRecentlyDone,
+  mergeSaved,
+  mirrorsBuilding,
+  restoreRow,
+  revertPatch,
   isValidProjectKey,
   nextPosition,
   normalizeProjectKey,
@@ -239,5 +243,68 @@ describe("shouldOfferShip", () => {
       ticket({ feature_id: "other", status: "todo" }),
     ];
     expect(shouldOfferShip(feature, tickets)).toBe(true);
+  });
+});
+
+describe("mergeSaved", () => {
+  it("takes only database-owned fields from the saved row", () => {
+    // A response to an older request: it still carries the old status and title.
+    const local = ticket({ status: "in_progress", title: "New title" });
+    const saved = {
+      ...local,
+      status: "todo" as const,
+      title: "Old title",
+      completed_at: "2026-12-11T10:00:00Z",
+      planned_week: "2026-12-07",
+      updated_at: "2026-12-11T10:00:00Z",
+    };
+    const merged = mergeSaved(local, saved);
+    expect(merged.status).toBe("in_progress");
+    expect(merged.title).toBe("New title");
+    expect(merged.completed_at).toBe("2026-12-11T10:00:00Z");
+    expect(merged.planned_week).toBe("2026-12-07");
+    expect(merged.updated_at).toBe("2026-12-11T10:00:00Z");
+    expect(merged.tag_ids).toBe(local.tag_ids);
+  });
+});
+
+describe("revertPatch", () => {
+  it("restores only the patched keys, keeping other newer edits", () => {
+    const previous = ticket({ status: "todo", title: "Old" });
+    // Since then the status edit (failing) and a title edit (succeeded) were applied.
+    const current = { ...previous, status: "done" as const, title: "New" };
+    expect(revertPatch(current, previous, { status: "done" })).toEqual({ ...current, status: "todo" });
+  });
+});
+
+describe("mirrorsBuilding", () => {
+  const saved = { status: "in_progress" as const, feature_id: "f" };
+
+  it("is true when the status or feature was part of the change", () => {
+    expect(mirrorsBuilding({ status: "in_progress" }, saved)).toBe(true);
+    expect(mirrorsBuilding({ feature_id: "f" }, saved)).toBe(true);
+  });
+
+  it("is false for other edits to an in-progress ticket", () => {
+    expect(mirrorsBuilding({ title: "x" }, saved)).toBe(false);
+    expect(mirrorsBuilding({ description: { type: "doc" } }, saved)).toBe(false);
+  });
+
+  it("is false without a feature or when not in progress", () => {
+    expect(mirrorsBuilding({ status: "in_progress" }, { status: "in_progress", feature_id: null })).toBe(false);
+    expect(mirrorsBuilding({ status: "todo" }, { status: "todo", feature_id: "f" })).toBe(false);
+  });
+});
+
+describe("restoreRow", () => {
+  it("puts a removed row back without dropping rows added since", () => {
+    const removed = ticket();
+    const addedLater = ticket();
+    expect(restoreRow([addedLater], removed)).toEqual([addedLater, removed]);
+  });
+
+  it("does not duplicate a row that is already there", () => {
+    const row = ticket();
+    expect(restoreRow([row], row)).toEqual([row]);
   });
 });

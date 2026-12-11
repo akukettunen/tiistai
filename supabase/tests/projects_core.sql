@@ -131,6 +131,28 @@ begin
     raise exception 'ticket numbering must lock the project row';
   end if;
 
+  -- as the signed-in app user: the ticket counter is not writable, but
+  -- creating tickets (which bumps it through the trigger) and editing the
+  -- project still work
+  perform set_config('request.jwt.claims', json_build_object('sub', owner, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  failed := false;
+  begin
+    update public.projects set next_ticket_number = 1 where id = p;
+  exception when insufficient_privilege then failed := true;
+  end;
+  if not failed then raise exception 'app user should not be able to set next_ticket_number'; end if;
+  failed := false;
+  begin
+    insert into public.projects (owner_id, name, key, next_ticket_number) values (owner, 'Bad', 'ZZC', 50);
+  exception when insufficient_privilege then failed := true;
+  end;
+  if not failed then raise exception 'app user should not be able to insert next_ticket_number'; end if;
+  update public.projects set name = 'Renamed', archived_at = now() where id = p;
+  insert into public.tickets (owner_id, project_id, title) values (owner, p, 'as app user') returning number into n;
+  if n <> 7 then raise exception 'app user ticket should get number 7, got %', n; end if;
+  reset role;
+
   -- deleting the project removes everything in it
   insert into public.project_features (owner_id, project_id, title) values (owner, p, 'G');
   insert into public.project_tags (owner_id, project_id, name) values (owner, p, 'x');
