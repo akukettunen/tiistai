@@ -1,7 +1,15 @@
 // Input shaping for the project MCP tools. Pure: no database, no server imports.
 
 import { weekStart } from "@/lib/planning";
-import { normalizeProjectKey, isValidProjectKey, parseTicketKey, type ChecklistItem, type RichText } from "@/lib/projects";
+import {
+  checklistItems,
+  isValidProjectKey,
+  normalizeProjectKey,
+  parseTicketKey,
+  type ChecklistItem,
+  type RichText,
+  type TagKind,
+} from "@/lib/projects";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -68,6 +76,83 @@ export function splitTagNames(
     else create.push(name);
   }
   return { ids, create };
+}
+
+/**
+ * Label and area names resolved against a project's tags. A name that exists
+ * keeps its kind whichever list names it (names are unique per project across
+ * both kinds); an unknown one is created with the kind of its list.
+ */
+export function planTags(
+  names: { labels: string[]; areas: string[] },
+  existing: { id: string; name: string; kind: TagKind }[],
+): { ids: string[]; create: { name: string; kind: TagKind }[] } {
+  const areas = splitTagNames(names.areas, existing);
+  const labels = splitTagNames(names.labels, existing);
+  const newAreas = new Set(areas.create.map((name) => name.toLowerCase()));
+  const clash = labels.create.find((name) => newAreas.has(name.toLowerCase()));
+  if (clash) throw new Error(`"${clash}" is given as both an area and a label. A name is one or the other.`);
+  return {
+    ids: [...new Set([...areas.ids, ...labels.ids])],
+    create: [
+      ...areas.create.map((name) => ({ name, kind: "area" as const })),
+      ...labels.create.map((name) => ({ name, kind: "label" as const })),
+    ],
+  };
+}
+
+/**
+ * A ticket's tag ids after an update: the kinds in `replace` are dropped from
+ * `current`, the rest kept, and `resolved` (the ids the call named) added.
+ */
+export function nextTicketTagIds(
+  current: string[],
+  resolved: string[],
+  replace: { labels: boolean; areas: boolean },
+  tags: { id: string; kind: TagKind }[],
+): string[] {
+  const kinds = new Map(tags.map((tag) => [tag.id, tag.kind]));
+  const kept = current.filter((id) => {
+    const kind = kinds.get(id);
+    return kind !== undefined && !(kind === "area" ? replace.areas : replace.labels);
+  });
+  return [...new Set([...kept, ...resolved])];
+}
+
+/** A ticket's tag names by kind: `areas`, and `tags` for its labels. */
+export function describeTicketTags(
+  tagIds: string[],
+  tags: Map<string, { name: string; kind: TagKind }>,
+): { areas: string[]; tags: string[] } {
+  const names = (kind: TagKind) =>
+    tagIds
+      .flatMap((id) => {
+        const tag = tags.get(id);
+        return tag && tag.kind === kind ? [tag.name] : [];
+      })
+      .sort((a, b) => a.localeCompare(b));
+  return { areas: names("area"), tags: names("label") };
+}
+
+/** A stored checklist with each todo's 0-based index; malformed entries are dropped. */
+export function describeChecklist(value: unknown): ({ index: number } & ChecklistItem)[] {
+  return checklistItems(value).map((item, index) => ({ index, text: item.text, done: item.done }));
+}
+
+/** A checklist as stored: an array of up to 50 `{ text, done }`, text trimmed. Anything else is refused. */
+export function toChecklist(value: unknown): ChecklistItem[] {
+  const shape = 'checklist must be an array of { "text": string, "done": boolean }';
+  if (!Array.isArray(value)) throw new Error(`${shape}.`);
+  if (value.length > 50) throw new Error("checklist takes at most 50 items.");
+  return value.map((item, index) => {
+    if (typeof item !== "object" || item === null) throw new Error(`${shape}; item ${index} is not an object.`);
+    const { text, done } = item as { text?: unknown; done?: unknown };
+    if (typeof text !== "string" || typeof done !== "boolean") throw new Error(`${shape}; item ${index} is not.`);
+    const trimmed = text.trim();
+    if (!trimmed) throw new Error(`checklist item ${index} has no text.`);
+    if (trimmed.length > 200) throw new Error(`checklist item ${index} is over 200 characters.`);
+    return { text: trimmed, done };
+  });
 }
 
 export type ChecklistTick = { item: string | number; done: boolean };
