@@ -6,6 +6,12 @@
 //   by database triggers; never compute them in app code
 // - a feature moves to "building" in the database when one of its tickets
 //   goes in progress
+// Milestones: supabase/migrations/20261212100000_add_milestones.sql
+// - a feature's stage follows milestone assignment (planned <-> shaped)
+// - a ticket under a feature takes the feature's milestone; only a loose
+//   ticket carries milestone_id (see effectiveMilestoneId)
+// - milestone_added_at and started_at are set by triggers
+// - shipping goes through the ship_milestone function
 
 export type ProjectPhase = "idea" | "building" | "live" | "on_hold";
 export type FeatureStage = "idea" | "shaped" | "planned" | "building" | "shipped";
@@ -51,7 +57,26 @@ export type Feature = {
   description: RichText;
   stage: FeatureStage;
   scope: FeatureScope;
+  /** null = "Myöhemmin". */
+  milestone_id: string | null;
   position: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ChecklistItem = { text: string; done: boolean };
+
+export type Milestone = {
+  id: string;
+  owner_id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  /** YYYY-MM-DD. */
+  target_date: string | null;
+  started_at: string | null;
+  shipped_at: string | null;
+  checklist: ChecklistItem[];
   created_at: string;
   updated_at: string;
 };
@@ -77,6 +102,10 @@ export type Ticket = {
   type: TicketType;
   priority: TicketPriority;
   feature_id: string | null;
+  /** Only for a ticket without a feature; see effectiveMilestoneId. */
+  milestone_id: string | null;
+  /** When the ticket came under its current milestone. Set by the database. */
+  milestone_added_at: string | null;
   branch: string;
   pr_url: string;
   planned_week: string | null;
@@ -192,13 +221,148 @@ export function cropSquare(width: number, height: number): { sx: number; sy: num
 }
 
 // ---------------------------------------------------------------------------
+// Milestones
+// ---------------------------------------------------------------------------
+
+/** The milestone a ticket counts toward: its feature's, or its own when it has no feature. */
+export function effectiveMilestoneId(
+  ticket: Pick<Ticket, "feature_id" | "milestone_id">,
+  features: Pick<Feature, "id" | "milestone_id">[],
+): string | null {
+  if (ticket.feature_id === null) return ticket.milestone_id;
+  return features.find((feature) => feature.id === ticket.feature_id)?.milestone_id ?? null;
+}
+
+/** Open milestones in roadmap order: by target date, undated last, then oldest first. */
+export function openMilestones(milestones: Milestone[]): Milestone[] {
+  return milestones
+    .filter((milestone) => milestone.shipped_at === null)
+    .sort((a, b) => {
+      if (a.target_date !== b.target_date) {
+        if (a.target_date === null) return 1;
+        if (b.target_date === null) return -1;
+        return a.target_date < b.target_date ? -1 : 1;
+      }
+      return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
+    });
+}
+
+/** Shipped milestones, newest first. */
+export function shippedMilestones(milestones: Milestone[]): Milestone[] {
+  return milestones
+    .filter((milestone) => milestone.shipped_at !== null)
+    .sort((a, b) => (a.shipped_at! < b.shipped_at! ? 1 : a.shipped_at! > b.shipped_at! ? -1 : 0));
+}
+
+export function nextMilestone(milestones: Milestone[]): Milestone | null {
+  return openMilestones(milestones)[0] ?? null;
+}
+
+export type Countdown =
+  | { kind: "none" }
+  | { kind: "left"; days: number }
+  | { kind: "today" }
+  | { kind: "overdue"; days: number };
+
+/** Days to the target date. `today` is YYYY-MM-DD. Shipped or undated milestones have none. */
+export function countdown(milestone: Pick<Milestone, "target_date" | "shipped_at">, today: string): Countdown {
+  if (milestone.shipped_at !== null || milestone.target_date === null) return { kind: "none" };
+  const days = Math.round((Date.parse(milestone.target_date) - Date.parse(today)) / 86_400_000);
+  if (days > 0) return { kind: "left", days };
+  if (days === 0) return { kind: "today" };
+  return { kind: "overdue", days: -days };
+}
+
+export function countdownLabel(value: Countdown): string {
+  if (value.kind === "left") return `${value.days} pv jäljellä`;
+  if (value.kind === "today") return "tänään";
+  if (value.kind === "overdue") return `myöhässä ${value.days} pv`;
+  return "";
+}
+
+export type MilestoneProgress = {
+  must: { done: number; total: number };
+  nice: { done: number; total: number };
+  /** Tickets that came under the milestone after it started; 0 when not started. */
+  added: number;
+  /** Must features with no live tickets yet: scope nobody has broken down. */
+  unbrokenMust: Feature[];
+  checklist: { done: number; total: number };
+  /** Must and nice tickets not yet done. */
+  openTickets: number;
+};
+
+/**
+ * Where a milestone stands. Tickets count by effective milestone; cancelled
+ * tickets are left out; a ticket under a nice feature is nice, everything else
+ * (must features, loose tickets) is must.
+ */
+export function milestoneProgress(milestone: Milestone, features: Feature[], tickets: Ticket[]): MilestoneProgress {
+  const own = features.filter((feature) => feature.milestone_id === milestone.id);
+  const scopeOf = new Map(own.map((feature) => [feature.id, feature.scope]));
+  const must = { done: 0, total: 0 };
+  const nice = { done: 0, total: 0 };
+  const withTickets = new Set<string>();
+  let added = 0;
+
+  for (const ticket of tickets) {
+    if (ticket.status === "cancelled") continue;
+    if (effectiveMilestoneId(ticket, features) !== milestone.id) continue;
+    if (ticket.feature_id !== null) withTickets.add(ticket.feature_id);
+    const bucket = ticket.feature_id !== null && scopeOf.get(ticket.feature_id) === "nice" ? nice : must;
+    bucket.total += 1;
+    if (ticket.status === "done") bucket.done += 1;
+    if (
+      milestone.started_at !== null &&
+      ticket.milestone_added_at !== null &&
+      Date.parse(ticket.milestone_added_at) > Date.parse(milestone.started_at)
+    ) {
+      added += 1;
+    }
+  }
+
+  return {
+    must,
+    nice,
+    added,
+    unbrokenMust: own.filter(
+      (feature) => feature.scope === "must" && feature.stage !== "shipped" && !withTickets.has(feature.id),
+    ),
+    checklist: {
+      done: milestone.checklist.filter((item) => item.done).length,
+      total: milestone.checklist.length,
+    },
+    openTickets: must.total - must.done + (nice.total - nice.done),
+  };
+}
+
+/**
+ * Whether shipping the milestone keeps this feature in it. The same rule as
+ * the ship_milestone database function: already shipped, or at least one done
+ * ticket and none outside done/cancelled.
+ */
+export function isFeatureFinished(feature: Pick<Feature, "id" | "stage">, tickets: Ticket[]): boolean {
+  if (feature.stage === "shipped") return true;
+  const own = tickets.filter((ticket) => ticket.feature_id === feature.id);
+  return (
+    own.some((ticket) => ticket.status === "done") &&
+    own.every((ticket) => ticket.status === "done" || ticket.status === "cancelled")
+  );
+}
+
+export function templateToChecklist(template: string[]): ChecklistItem[] {
+  return template.map((text) => ({ text, done: false }));
+}
+
+// ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
 
-export type ProjectTab = "features" | "tickets";
+export type ProjectTab = "roadmap" | "features" | "tickets";
 
-/** Tab a project opens on. (The roadmap tab arrives with milestones.) */
+/** Tab a project opens on: building works toward a milestone, live handles incoming tickets. */
 export function defaultTab(phase: ProjectPhase): ProjectTab {
+  if (phase === "building") return "roadmap";
   return phase === "live" ? "tickets" : "features";
 }
 
@@ -209,6 +373,8 @@ export type TicketFilters = {
   priority: TicketPriority | null;
   /** A feature id, "none" for tickets without a feature, or null for any. */
   featureId: string | "none" | null;
+  /** A milestone id, "none" for tickets under no milestone, or null for any. */
+  milestoneId: string | "none" | null;
   text: string;
 };
 
@@ -217,6 +383,7 @@ export const EMPTY_FILTERS: TicketFilters = {
   type: null,
   priority: null,
   featureId: null,
+  milestoneId: null,
   text: "",
 };
 
@@ -226,11 +393,13 @@ export function hasFilters(filters: TicketFilters): boolean {
     filters.type !== null ||
     filters.priority !== null ||
     filters.featureId !== null ||
+    filters.milestoneId !== null ||
     filters.text.trim() !== ""
   );
 }
 
-export function filterTickets(tickets: Ticket[], filters: TicketFilters): Ticket[] {
+/** `features` is needed only for the milestone filter, which goes by effective milestone. */
+export function filterTickets(tickets: Ticket[], filters: TicketFilters, features: Feature[] = []): Ticket[] {
   const text = filters.text.trim().toLowerCase();
   return tickets.filter((ticket) => {
     if (filters.type && ticket.type !== filters.type) return false;
@@ -238,6 +407,10 @@ export function filterTickets(tickets: Ticket[], filters: TicketFilters): Ticket
     if (filters.featureId === "none" && ticket.feature_id !== null) return false;
     if (filters.featureId && filters.featureId !== "none" && ticket.feature_id !== filters.featureId) {
       return false;
+    }
+    if (filters.milestoneId) {
+      const effective = effectiveMilestoneId(ticket, features);
+      if (filters.milestoneId === "none" ? effective !== null : effective !== filters.milestoneId) return false;
     }
     if (!filters.tagIds.every((id) => ticket.tag_ids.includes(id))) return false;
     if (text && !ticket.title.toLowerCase().includes(text)) return false;
@@ -302,10 +475,11 @@ export function shouldOfferShip(feature: Pick<Feature, "id" | "stage">, tickets:
  */
 export function mergeSaved(
   local: Ticket,
-  saved: Pick<Ticket, "completed_at" | "planned_week" | "updated_at">,
+  saved: Pick<Ticket, "completed_at" | "planned_week" | "updated_at" | "milestone_added_at">,
 ): Ticket {
   return {
     ...local,
+    milestone_added_at: saved.milestone_added_at,
     completed_at: saved.completed_at,
     planned_week: saved.planned_week,
     updated_at: saved.updated_at,

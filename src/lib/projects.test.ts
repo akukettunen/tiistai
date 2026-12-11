@@ -22,7 +22,18 @@ import {
   suggestProjectKey,
   ticketKey,
   ticketsByStatus,
+  countdown,
+  countdownLabel,
+  effectiveMilestoneId,
+  hasFilters,
+  isFeatureFinished,
+  milestoneProgress,
+  nextMilestone,
+  openMilestones,
+  shippedMilestones,
+  templateToChecklist,
   type Feature,
+  type Milestone,
   type Ticket,
 } from "./projects";
 
@@ -40,6 +51,8 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     type: "feature",
     priority: "medium",
     feature_id: null,
+    milestone_id: null,
+    milestone_added_at: null,
     branch: "",
     pr_url: "",
     planned_week: null,
@@ -49,6 +62,42 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
     tag_ids: [],
+    ...patch,
+  };
+}
+
+function feature(patch: Partial<Feature> = {}): Feature {
+  seq += 1;
+  return {
+    id: `f${seq}`,
+    owner_id: "o",
+    project_id: "p",
+    title: `Feature ${seq}`,
+    description: { type: "doc", content: [] },
+    stage: "planned",
+    scope: "must",
+    milestone_id: null,
+    position: 0,
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    ...patch,
+  };
+}
+
+function milestone(patch: Partial<Milestone> = {}): Milestone {
+  seq += 1;
+  return {
+    id: `m${seq}`,
+    owner_id: "o",
+    project_id: "p",
+    name: `M${seq}`,
+    description: "",
+    target_date: null,
+    started_at: null,
+    shipped_at: null,
+    checklist: [],
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
     ...patch,
   };
 }
@@ -94,7 +143,7 @@ describe("ticket keys", () => {
 describe("defaultTab", () => {
   it("opens live projects on tickets and the rest on features", () => {
     expect(defaultTab("live")).toBe("tickets");
-    expect(defaultTab("building")).toBe("features");
+    expect(defaultTab("building")).toBe("roadmap");
     expect(defaultTab("idea")).toBe("features");
     expect(defaultTab("on_hold")).toBe("features");
   });
@@ -210,6 +259,7 @@ describe("shouldOfferShip", () => {
     description: { type: "doc", content: [] },
     stage: "building",
     scope: "must",
+    milestone_id: null,
     position: 0,
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
@@ -348,5 +398,206 @@ describe("cropSquare", () => {
 
   it("keeps a square image whole", () => {
     expect(cropSquare(64, 64)).toEqual({ sx: 0, sy: 0, size: 64 });
+  });
+});
+
+describe("milestone order", () => {
+  const jan = milestone({ target_date: "2027-01-15" });
+  const mar = milestone({ target_date: "2027-03-01" });
+  const undatedOld = milestone({ created_at: "2026-11-01T00:00:00Z" });
+  const undatedNew = milestone({ created_at: "2026-12-05T00:00:00Z" });
+  const shippedOld = milestone({ target_date: "2026-10-01", shipped_at: "2026-10-02T00:00:00Z" });
+  const shippedNew = milestone({ shipped_at: "2026-11-20T00:00:00Z" });
+  const all = [undatedNew, shippedOld, mar, undatedOld, shippedNew, jan];
+
+  it("lists open milestones by target date, undated last", () => {
+    expect(openMilestones(all)).toEqual([jan, mar, undatedOld, undatedNew]);
+  });
+
+  it("lists shipped milestones newest first", () => {
+    expect(shippedMilestones(all)).toEqual([shippedNew, shippedOld]);
+  });
+
+  it("picks the next open milestone, or none", () => {
+    expect(nextMilestone(all)).toBe(jan);
+    expect(nextMilestone([shippedOld])).toBeNull();
+    expect(nextMilestone([])).toBeNull();
+  });
+});
+
+describe("countdown", () => {
+  const today = "2026-12-11";
+
+  it("counts days left", () => {
+    const c = countdown({ target_date: "2027-01-15", shipped_at: null }, today);
+    expect(c).toEqual({ kind: "left", days: 35 });
+    expect(countdownLabel(c)).toBe("35 pv jäljellä");
+  });
+
+  it("says today on the day", () => {
+    const c = countdown({ target_date: "2026-12-11", shipped_at: null }, today);
+    expect(c).toEqual({ kind: "today" });
+    expect(countdownLabel(c)).toBe("tänään");
+  });
+
+  it("reports overdue as a positive number of days", () => {
+    const c = countdown({ target_date: "2026-12-08", shipped_at: null }, today);
+    expect(c).toEqual({ kind: "overdue", days: 3 });
+    expect(countdownLabel(c)).toBe("myöhässä 3 pv");
+  });
+
+  it("has no countdown without a date or once shipped", () => {
+    expect(countdown({ target_date: null, shipped_at: null }, today)).toEqual({ kind: "none" });
+    expect(countdown({ target_date: "2026-12-08", shipped_at: "2026-12-09T00:00:00Z" }, today)).toEqual({
+      kind: "none",
+    });
+    expect(countdownLabel({ kind: "none" })).toBe("");
+  });
+});
+
+describe("effectiveMilestoneId", () => {
+  it("uses the feature's milestone for a ticket under a feature", () => {
+    const f = feature({ milestone_id: "m1" });
+    expect(effectiveMilestoneId(ticket({ feature_id: f.id, milestone_id: "other" }), [f])).toBe("m1");
+    const loose = feature({ milestone_id: null });
+    expect(effectiveMilestoneId(ticket({ feature_id: loose.id }), [loose])).toBeNull();
+  });
+
+  it("uses a loose ticket's own milestone", () => {
+    expect(effectiveMilestoneId(ticket({ milestone_id: "m2" }), [])).toBe("m2");
+    expect(effectiveMilestoneId(ticket(), [])).toBeNull();
+  });
+});
+
+describe("milestoneProgress", () => {
+  it("counts must and nice tickets, loose tickets as must, cancelled excluded", () => {
+    const m = milestone();
+    const must = feature({ milestone_id: m.id, scope: "must" });
+    const nice = feature({ milestone_id: m.id, scope: "nice" });
+    const tickets = [
+      ticket({ feature_id: must.id, status: "done" }),
+      ticket({ feature_id: must.id, status: "todo" }),
+      ticket({ feature_id: must.id, status: "cancelled" }),
+      ticket({ feature_id: nice.id, status: "done" }),
+      ticket({ milestone_id: m.id, status: "done" }),
+      ticket({ milestone_id: "elsewhere", status: "todo" }),
+      ticket({ status: "todo" }),
+    ];
+    const progress = milestoneProgress(m, [must, nice], tickets);
+    expect(progress.must).toEqual({ done: 2, total: 3 });
+    expect(progress.nice).toEqual({ done: 1, total: 1 });
+    expect(progress.openTickets).toBe(1);
+  });
+
+  it("counts tickets added after the milestone started", () => {
+    const started = milestone({ started_at: "2026-12-01T00:00:00Z" });
+    const f = feature({ milestone_id: started.id });
+    const tickets = [
+      ticket({ feature_id: f.id, milestone_added_at: "2026-11-30T10:00:00Z" }),
+      ticket({ feature_id: f.id, milestone_added_at: "2026-12-05T10:00:00Z" }),
+      ticket({ feature_id: f.id, milestone_added_at: "2026-12-06T10:00:00Z", status: "cancelled" }),
+    ];
+    expect(milestoneProgress(started, [f], tickets).added).toBe(1);
+    expect(milestoneProgress({ ...started, started_at: null }, [f], tickets).added).toBe(0);
+  });
+
+  it("flags must features that have no live tickets", () => {
+    const m = milestone();
+    const empty = feature({ milestone_id: m.id, scope: "must" });
+    const onlyCancelled = feature({ milestone_id: m.id, scope: "must" });
+    const niceEmpty = feature({ milestone_id: m.id, scope: "nice" });
+    const broken = feature({ milestone_id: m.id, scope: "must" });
+    const shippedEmpty = feature({ milestone_id: m.id, scope: "must", stage: "shipped" });
+    const tickets = [
+      ticket({ feature_id: onlyCancelled.id, status: "cancelled" }),
+      ticket({ feature_id: broken.id }),
+    ];
+    const progress = milestoneProgress(m, [empty, onlyCancelled, niceEmpty, broken, shippedEmpty], tickets);
+    expect(progress.unbrokenMust).toEqual([empty, onlyCancelled]);
+  });
+
+  it("does not read as complete when must features have no tickets", () => {
+    const m = milestone();
+    const empty = feature({ milestone_id: m.id });
+    const progress = milestoneProgress(m, [empty], []);
+    expect(progress.must).toEqual({ done: 0, total: 0 });
+    expect(progress.unbrokenMust).toHaveLength(1);
+  });
+
+  it("counts the checklist", () => {
+    const m = milestone({
+      checklist: [
+        { text: "a", done: true },
+        { text: "b", done: false },
+      ],
+    });
+    expect(milestoneProgress(m, [], []).checklist).toEqual({ done: 1, total: 2 });
+  });
+});
+
+describe("isFeatureFinished", () => {
+  it("is finished when shipped, even with no tickets", () => {
+    expect(isFeatureFinished(feature({ stage: "shipped" }), [])).toBe(true);
+  });
+
+  it("is finished when every ticket is done or cancelled and one is done", () => {
+    const f = feature();
+    const tickets = [ticket({ feature_id: f.id, status: "done" }), ticket({ feature_id: f.id, status: "cancelled" })];
+    expect(isFeatureFinished(f, tickets)).toBe(true);
+  });
+
+  it("is unfinished with an open ticket, no tickets, or only cancelled ones", () => {
+    const open = feature();
+    expect(
+      isFeatureFinished(open, [ticket({ feature_id: open.id, status: "done" }), ticket({ feature_id: open.id })]),
+    ).toBe(false);
+    expect(isFeatureFinished(feature(), [])).toBe(false);
+    const cancelled = feature();
+    expect(isFeatureFinished(cancelled, [ticket({ feature_id: cancelled.id, status: "cancelled" })])).toBe(false);
+  });
+});
+
+describe("templateToChecklist", () => {
+  it("makes unchecked items in order", () => {
+    expect(templateToChecklist(["A", "B"])).toEqual([
+      { text: "A", done: false },
+      { text: "B", done: false },
+    ]);
+  });
+});
+
+describe("filterTickets by milestone", () => {
+  const f = feature({ milestone_id: "m1" });
+  const featured = ticket({ feature_id: f.id });
+  const loose = ticket({ milestone_id: "m1" });
+  const other = ticket({ milestone_id: "m2" });
+  const none = ticket();
+  const all = [featured, loose, other, none];
+
+  it("matches featured and loose tickets by effective milestone", () => {
+    expect(filterTickets(all, { ...EMPTY_FILTERS, milestoneId: "m1" }, [f])).toEqual([featured, loose]);
+  });
+
+  it("matches tickets with no milestone", () => {
+    expect(filterTickets(all, { ...EMPTY_FILTERS, milestoneId: "none" }, [f])).toEqual([none]);
+  });
+
+  it("counts as an active filter", () => {
+    expect(EMPTY_FILTERS.milestoneId).toBeNull();
+    expect(hasFilters({ ...EMPTY_FILTERS, milestoneId: "m1" })).toBe(true);
+  });
+});
+
+describe("mergeSaved with milestones", () => {
+  it("takes milestone_added_at from the saved row", () => {
+    const local = ticket({ title: "local edit" });
+    const merged = mergeSaved(local, {
+      completed_at: null,
+      planned_week: null,
+      updated_at: "2026-12-11T00:00:00Z",
+      milestone_added_at: "2026-12-11T00:00:00Z",
+    });
+    expect(merged.milestone_added_at).toBe("2026-12-11T00:00:00Z");
+    expect(merged.title).toBe("local edit");
   });
 });
