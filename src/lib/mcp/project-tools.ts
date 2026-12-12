@@ -4,10 +4,14 @@ import { fail, ok, throwDb } from "@/lib/mcp/result";
 import { db, fetchAll, isoDate, owned, uuid } from "@/lib/mcp/common";
 import {
   applyChecklistTicks,
+  describeChecklist,
+  describeTicketTags,
+  nextTicketTagIds,
   parseProjectRef,
   parseTicketRef,
+  planTags,
   planValues,
-  splitTagNames,
+  toChecklist,
   toRichText,
 } from "@/lib/mcp/project-helpers";
 import { weekStart } from "@/lib/planning";
@@ -19,11 +23,13 @@ import {
   normalizeProjectKey,
   parseTicketKey,
   suggestProjectKey,
+  checklistItems,
   type ChecklistItem,
   type Feature,
   type Milestone,
   type Project,
   type Tag,
+  type TagKind,
   type Ticket,
 } from "@/lib/projects";
 
@@ -47,7 +53,20 @@ const description = z
   .union([z.string().max(20000), z.record(z.string(), z.unknown())])
   .describe("Tiptap JSON doc, or a plain string (stored as one paragraph per line; no Markdown)");
 const checklistItem = z.object({ text: z.string().min(1).max(200), done: z.boolean().default(false) }).strict();
-const tagNames = z.array(z.string().min(1).max(40)).max(20).describe("Tag names; unknown names are created in the project");
+const checklistTicks = z
+  .array(z.object({ item: z.union([z.number().int().min(0), z.string().min(1).max(200)]), done: z.boolean() }).strict())
+  .max(50);
+const ticketChecklist = z
+  .array(checklistItem)
+  .max(50)
+  .describe("The ticket's todos: small steps inside the ticket. They do not change its status");
+const names = z.array(z.string().min(1).max(40)).max(20);
+const tagNames = names.describe(
+  "Label names (free-form tags); unknown names are created in the project as labels. A name that is already an area stays an area",
+);
+const areaNames = names.describe(
+  "Area names: which part of the product the ticket touches (e.g. Frontend, Backend, MCP, Docs). Unknown names are created in the project as areas; a name that is already a label stays a label",
+);
 
 /** Everything but the logo (a data URL) and the ticket counter. */
 const PROJECT_FIELDS =
@@ -157,7 +176,8 @@ function describeTicket(ticket: TicketRow, ctx: ProjectContext, tagIds: string[]
     milestone_id: milestoneId,
     milestone_name: milestone?.name ?? null,
     milestone_via_feature: ticket.feature_id !== null && milestoneId !== null,
-    tags: tagIds.map((id) => ctx.tags.get(id)?.name).filter((name): name is string => Boolean(name)).sort(),
+    ...describeTicketTags(tagIds, ctx.tags),
+    checklist: describeChecklist(ticket.checklist),
     branch: ticket.branch,
     pr_url: ticket.pr_url,
     planned_week: ticket.planned_week,
@@ -231,33 +251,42 @@ async function nextPositionIn(ownerId: string, table: string, projectId: string 
   return ((data as { position: number } | null)?.position ?? -1) + 1;
 }
 
-/** Ids of the project's tags named in `names`, creating the unknown ones. */
-async function ensureTags(ownerId: string, projectId: string, names: string[]): Promise<string[]> {
-  if (names.length === 0) return [];
+type TagLite = { id: string; name: string; kind: TagKind };
+
+/** The project's tags named in `names`, creating the unknown ones, with all of the project's tags. */
+async function ensureTags(
+  ownerId: string,
+  projectId: string,
+  names: { labels: string[]; areas: string[] },
+): Promise<{ ids: string[]; all: TagLite[] }> {
   const load = async () => {
     const { data, error } = await db()
       .from("project_tags")
-      .select("id, name")
+      .select("id, name, kind")
       .eq("owner_id", ownerId)
       .eq("project_id", projectId);
     throwDb(error);
-    return (data ?? []) as { id: string; name: string }[];
+    return (data ?? []) as TagLite[];
   };
-  const split = splitTagNames(names, await load());
-  if (split.create.length === 0) return split.ids;
+  const all = await load();
+  const plan = planTags(names, all);
+  if (plan.create.length === 0) return { ids: plan.ids, all };
   const { error } = await db()
     .from("project_tags")
-    .insert(split.create.map((name) => ({ owner_id: ownerId, project_id: projectId, name })));
+    .insert(plan.create.map(({ name, kind }) => ({ owner_id: ownerId, project_id: projectId, name, kind })));
   throwDb(error);
-  const again = splitTagNames(names, await load());
-  if (again.create.length) throw new Error(`Could not create tags: ${again.create.join(", ")}`);
-  return again.ids;
+  const reloaded = await load();
+  const again = planTags(names, reloaded);
+  if (again.create.length) throw new Error(`Could not create tags: ${again.create.map((tag) => tag.name).join(", ")}`);
+  return { ids: again.ids, all: reloaded };
 }
 
-async function setTicketTags(ownerId: string, ticketId: string, tagIds: string[]) {
+/** Sets a ticket's tags to `next(current ids)`. */
+async function setTicketTags(ownerId: string, ticketId: string, next: (current: string[]) => string[]) {
   const { data, error } = await db().from("ticket_tags").select("tag_id").eq("owner_id", ownerId).eq("ticket_id", ticketId);
   throwDb(error);
   const current = ((data ?? []) as { tag_id: string }[]).map((row) => row.tag_id);
+  const tagIds = next(current);
   const remove = current.filter((id) => !tagIds.includes(id));
   const add = tagIds.filter((id) => !current.includes(id));
   if (remove.length) {
@@ -320,7 +349,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
     {
       title: "Get project",
       description:
-        "Fetch one project with its milestones (progress counts, checklist), features, tags and ticket counts by status. Use search_tickets for the tickets themselves.",
+        "Fetch one project with its milestones (progress counts, checklist), features, tags and ticket counts by status. Each tag has a kind: area (which part of the product a ticket touches, e.g. Frontend, MCP) or label (free-form). Use search_tickets for the tickets themselves.",
       inputSchema: z
         .object({
           project: projectRef,
@@ -368,7 +397,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
           }),
         tags: [...ctx.tags.values()]
           .filter((t) => t.project_id === project.id)
-          .map((t) => ({ id: t.id, name: t.name, color: t.color }))
+          .map((t) => ({ id: t.id, name: t.name, kind: t.kind, color: t.color }))
           .sort((a, b) => a.name.localeCompare(b.name)),
         ticket_counts: counts,
       });
@@ -602,10 +631,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
           target_date: isoDate.nullable().optional(),
           started: z.boolean().optional().describe("true marks it started now (if not already); false clears the start"),
           checklist: z.array(checklistItem).max(50).optional(),
-          tick: z
-            .array(z.object({ item: z.union([z.number().int().min(0), z.string().min(1).max(200)]), done: z.boolean() }).strict())
-            .max(50)
-            .optional(),
+          tick: checklistTicks.optional(),
           ship: z.object({ move_unfinished_to: uuid.nullable().optional() }).strict().optional(),
           unship: z.literal(true).optional(),
         })
@@ -663,14 +689,14 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
     {
       title: "Search tickets",
       description:
-        "Search project tickets, newest first. Without status every status is returned (including done and cancelled). milestone_id matches tickets counted toward that milestone (their own or their feature's). query matches the title, or a key like EPE-12.",
+        "Search project tickets, newest first. Each ticket lists its areas (parts of the product it touches), tags (labels) and checklist (todos). Without status every status is returned (including done and cancelled). milestone_id matches tickets counted toward that milestone (their own or their feature's). query matches the title, or a key like EPE-12.",
       inputSchema: z
         .object({
           project: projectRef.optional(),
           status: z.union([ticketStatus, z.array(ticketStatus).min(1)]).optional(),
           type: ticketType.optional(),
           priority: ticketPriority.optional(),
-          tag: z.string().min(1).max(40).optional().describe("Tag name"),
+          tag: z.string().min(1).max(40).optional().describe("Area or label name"),
           feature_id: uuid.optional(),
           milestone_id: uuid.optional(),
           query: z.string().max(200).default(""),
@@ -738,7 +764,8 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
     "get_ticket",
     {
       title: "Get ticket",
-      description: "Fetch one ticket by id or key (EPE-12), including its description as Tiptap JSON.",
+      description:
+        "Fetch one ticket by id or key (EPE-12), including its description as Tiptap JSON, its areas, tags (labels) and checklist (todos, each with its index).",
       inputSchema: z.object({ ticket: ticketRef }).strict(),
       annotations: READ,
     },
@@ -750,7 +777,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
     {
       title: "Create tickets",
       description:
-        "Create one or more tickets in a project in one call (e.g. a breakdown under a feature). All are created or none. Without status a ticket under a feature starts in todo, a loose one in triage. A ticket under a feature takes the feature's milestone; milestone_id is for loose tickets only.",
+        "Create one or more tickets in a project in one call (e.g. a breakdown under a feature). All are created or none. Without status a ticket under a feature starts in todo, a loose one in triage. A ticket under a feature takes the feature's milestone; milestone_id is for loose tickets only. areas say which parts of the product a ticket touches (Frontend, Backend, MCP, Docs), tags are free-form labels, checklist is a list of todos inside the ticket.",
       inputSchema: z
         .object({
           project: projectRef,
@@ -765,7 +792,9 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
                   status: ticketStatus.optional(),
                   feature_id: uuid.optional(),
                   milestone_id: uuid.optional(),
+                  areas: areaNames.optional(),
                   tags: tagNames.optional(),
+                  checklist: ticketChecklist.optional(),
                   planned_day: isoDate.optional().describe("Helsinki date; shows the ticket on Etusivu that day"),
                   planned_week: isoDate.optional().describe("Any date in the week; shows the ticket on Etusivu that week"),
                 })
@@ -791,6 +820,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
         project_id: project.id,
         title: ticket.title.trim(),
         description: toRichText(ticket.description ?? ""),
+        checklist: toChecklist(ticket.checklist ?? []),
         type: ticket.type,
         priority: ticket.priority,
         // null lets the database pick todo (under a feature) or triage.
@@ -805,18 +835,10 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
         position: base + index,
       }));
       // Tags first: a failure here leaves at most unused tags, never half a breakdown.
-      const tagIds = await ensureTags(
-        ownerId,
-        project.id,
-        input.tickets.flatMap((t) => t.tags ?? []),
-      );
-      const tagNamesById = new Map<string, string>();
-      if (tagIds.length) {
-        const { data, error } = await db().from("project_tags").select("id, name").eq("owner_id", ownerId).in("id", tagIds);
-        throwDb(error);
-        for (const tag of (data ?? []) as { id: string; name: string }[]) tagNamesById.set(tag.id, tag.name);
-      }
-      const known = [...tagNamesById].map(([id, name]) => ({ id, name }));
+      const { all: known } = await ensureTags(ownerId, project.id, {
+        labels: input.tickets.flatMap((t) => t.tags ?? []),
+        areas: input.tickets.flatMap((t) => t.areas ?? []),
+      });
 
       // One statement: every row is inserted or none.
       const { data, error } = await db().from("tickets").insert(rows).select("*");
@@ -825,8 +847,9 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       const byPosition = new Map(created.map((row) => [row.position, row]));
       const links = input.tickets.flatMap((ticket, index) => {
         const row = byPosition.get(base + index);
-        if (!row || !ticket.tags?.length) return [];
-        return splitTagNames(ticket.tags, known).ids.map((tag_id) => ({ owner_id: ownerId, ticket_id: row.id, tag_id }));
+        if (!row) return [];
+        const { ids } = planTags({ labels: ticket.tags ?? [], areas: ticket.areas ?? [] }, known);
+        return ids.map((tag_id) => ({ owner_id: ownerId, ticket_id: row.id, tag_id }));
       });
       if (links.length) {
         const { error: linkError } = await db().from("ticket_tags").insert(links);
@@ -848,7 +871,7 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
     {
       title: "Update ticket",
       description:
-        "Update a ticket by id or key. status cancelled cancels it (there is no delete). feature_id / milestone_id null clear them; a ticket under a feature takes the feature's milestone. tags replaces the ticket's tags. planned_day also sets planned_week; null clears.",
+        "Update a ticket by id or key. status cancelled cancels it (there is no delete). feature_id / milestone_id null clear them; a ticket under a feature takes the feature's milestone. areas replaces the ticket's areas (parts of the product it touches) and tags its labels; leave one out to keep it, give [] to clear it. checklist replaces the ticket's todos; tick marks todos done or not (by 0-based index or exact text). planned_day also sets planned_week; null clears.",
       inputSchema: z
         .object({
           ticket: ticketRef,
@@ -859,7 +882,10 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
           priority: ticketPriority.optional(),
           feature_id: uuid.nullable().optional(),
           milestone_id: uuid.nullable().optional(),
+          areas: areaNames.optional(),
           tags: tagNames.optional(),
+          checklist: ticketChecklist.optional(),
+          tick: checklistTicks.optional(),
           branch: z.string().max(200).optional(),
           pr_url: z.string().max(500).optional(),
           planned_day: isoDate.nullable().optional(),
@@ -868,8 +894,9 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
         .strict(),
       annotations: WRITE,
     },
-    async ({ ticket: ref, tags, ...patch }) => {
+    async ({ ticket: ref, tags, areas, ...patch }) => {
       const ticket = await resolveTicket(ownerId, ref);
+      if (patch.checklist && patch.tick) return fail("Give checklist (replace) or tick, not both.");
       if (patch.feature_id) await inProject(ownerId, "project_features", patch.feature_id, ticket.project_id);
       if (patch.milestone_id) await inProject(ownerId, "milestones", patch.milestone_id, ticket.project_id);
       const values: Record<string, unknown> = {};
@@ -882,15 +909,18 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       if (patch.milestone_id !== undefined) values.milestone_id = patch.milestone_id;
       if (patch.branch !== undefined) values.branch = patch.branch.trim();
       if (patch.pr_url !== undefined) values.pr_url = patch.pr_url.trim();
+      if (patch.checklist) values.checklist = toChecklist(patch.checklist);
+      if (patch.tick) values.checklist = applyChecklistTicks(checklistItems(ticket.checklist), patch.tick);
       if (patch.planned_day !== undefined || patch.planned_week !== undefined) {
         Object.assign(
           values,
           planValues({ planned_day: patch.planned_day, planned_week: patch.planned_week }, ticket.planned_day),
         );
       }
-      if (!Object.keys(values).length && tags === undefined) return fail("No fields to update.");
+      const retag = tags !== undefined || areas !== undefined;
+      if (!Object.keys(values).length && !retag) return fail("No fields to update.");
       // Resolve tags before writing anything, so a bad tag name changes nothing.
-      const tagIds = tags === undefined ? null : await ensureTags(ownerId, ticket.project_id, tags);
+      const resolved = retag ? await ensureTags(ownerId, ticket.project_id, { labels: tags ?? [], areas: areas ?? [] }) : null;
       let saved = ticket;
       if (Object.keys(values).length) {
         const { data, error } = await db()
@@ -903,7 +933,10 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
         throwDb(error);
         saved = data as TicketRow;
       }
-      if (tagIds) await setTicketTags(ownerId, ticket.id, tagIds);
+      if (resolved) {
+        const replace = { labels: tags !== undefined, areas: areas !== undefined };
+        await setTicketTags(ownerId, ticket.id, (current) => nextTicketTagIds(current, resolved.ids, replace, resolved.all));
+      }
       return ok(await describeOne(ownerId, saved, false));
     },
   );
