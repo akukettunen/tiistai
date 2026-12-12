@@ -39,6 +39,8 @@ export type Project = {
   /** Small PNG or WebP data URL (see isValidLogo), or null for the colour dot. */
   logo: string | null;
   description: string;
+  /** The free-form planning page (the Muistio tab). */
+  notes: RichText;
   repo_url: string;
   phase: ProjectPhase;
   release_checklist: string[];
@@ -391,12 +393,12 @@ export function templateToChecklist(template: string[]): ChecklistItem[] {
 // Views
 // ---------------------------------------------------------------------------
 
-export type ProjectTab = "plan" | "tickets";
+export type ProjectTab = "plan" | "tickets" | "notes";
 
 /** The tab a `?tab=` value names. Old roadmap and features links open the plan. */
 export function parseTab(value: string | undefined): ProjectTab | null {
   if (value === "plan" || value === "roadmap" || value === "features") return "plan";
-  return value === "tickets" ? "tickets" : null;
+  return value === "tickets" || value === "notes" ? value : null;
 }
 
 /** Tab a project opens on: live handles incoming tickets, everything else is planned. */

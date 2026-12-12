@@ -46,6 +46,7 @@ import { FeaturePanel } from "./feature-panel";
 import { GuideButton, useGuide } from "./guide-card";
 import { MilestonePanel } from "./milestone-panel";
 import { NewTicketDialog } from "./new-ticket-dialog";
+import { NotesTab } from "./notes-tab";
 import { PlanTab } from "./plan-tab";
 import { ProjectSettings } from "./project-settings";
 import { TicketPanel } from "./ticket-panel";
@@ -138,6 +139,7 @@ function setQueryParam(name: string, value: string | null) {
 const TABS: { id: ProjectTab; label: string }[] = [
   { id: "plan", label: "Suunnitelma" },
   { id: "tickets", label: "Tiketit" },
+  { id: "notes", label: "Muistio" },
 ];
 
 export function ProjectWorkspace({
@@ -856,7 +858,7 @@ export function ProjectWorkspace({
               )}
             </p>
             <span className="ml-auto">
-              <GuideButton open={guide.open} onToggle={guide.toggle} />
+              {tab !== "notes" && <GuideButton open={guide.open} onToggle={guide.toggle} />}
             </span>
             <button
               className="rounded-lg p-1.5 text-[#6e6c7d] hover:bg-[#f2f2f6]"
@@ -885,7 +887,9 @@ export function ProjectWorkspace({
         </div>
 
         <main className="min-h-0 flex-1 overflow-auto">
-          {tab === "plan" ? <PlanTab /> : <TicketsTab view={view} onViewChange={selectView} />}
+          {tab === "plan" && <PlanTab />}
+          {tab === "tickets" && <TicketsTab view={view} onViewChange={selectView} />}
+          {tab === "notes" && <NotesTab />}
         </main>
 
         {/* Panels stack in this order: a feature opened from a milestone sits on top of it. */}

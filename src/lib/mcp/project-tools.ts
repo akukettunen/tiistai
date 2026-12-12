@@ -71,7 +71,7 @@ const areaNames = names.describe(
 /** Everything but the logo (a data URL) and the ticket counter. */
 const PROJECT_FIELDS =
   "id, name, key, color, description, repo_url, phase, release_checklist, position, archived_at, created_at, updated_at";
-type ProjectRow = Omit<Project, "logo" | "next_ticket_number" | "owner_id">;
+type ProjectRow = Omit<Project, "logo" | "next_ticket_number" | "owner_id" | "notes">;
 type TicketRow = Omit<Ticket, "tag_ids">;
 
 async function resolveProject(ownerId: string, ref: string): Promise<ProjectRow> {

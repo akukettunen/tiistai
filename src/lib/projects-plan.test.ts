@@ -113,6 +113,14 @@ describe("project tabs", () => {
     expect(parseTab("tickets")).toBe("tickets");
   });
 
+  it("opens the notes page", () => {
+    expect(parseTab("notes")).toBe("notes");
+  });
+
+  it("never opens a project on the notes page by default", () => {
+    expect(defaultTab("idea")).not.toBe("notes");
+  });
+
   it("returns null for anything else", () => {
     expect(parseTab(undefined)).toBeNull();
     expect(parseTab("x")).toBeNull();
