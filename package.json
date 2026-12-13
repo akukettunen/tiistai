@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "social:sync": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/social-sync.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

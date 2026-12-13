@@ -8,6 +8,7 @@ const TABS = [
   { href: "/", label: "Etusivu" },
   { href: "/board", label: "Tiistai" },
   { href: "/projects", label: "Projektit" },
+  { href: "/some", label: "Some" },
   // { href: "/putkiajo", label: "PutkiAjo" },
 ];
 
