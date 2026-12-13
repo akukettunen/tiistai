@@ -26,9 +26,9 @@ const sha = "85a04cb5" + "0".repeat(56);
 
 describe("files", () => {
   it("puts the content hash in the storage path so a changed file gets a new URL", () => {
-    const a = socialFilePath("u1", "r1", "korkein-syotto-4", sha, "image/png");
-    const b = socialFilePath("u1", "r1", "korkein-syotto-4", "f".repeat(64), "image/png");
-    expect(a).toBe("u1/r1/korkein-syotto-4-85a04cb50000.png");
+    const a = socialFilePath("u1", "r1", "korkein-syotto-4", sha, "image/png", "x1");
+    const b = socialFilePath("u1", "r1", "korkein-syotto-4", "f".repeat(64), "image/png", "x1");
+    expect(a).toBe("u1/r1/korkein-syotto-4-85a04cb50000-x1.png");
     expect(a).not.toBe(b);
   });
 

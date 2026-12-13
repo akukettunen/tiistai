@@ -155,7 +155,9 @@ export function isValidSlug(slug: string): boolean {
 
 /**
  * Storage path for a file. The content hash is in the name, so a changed
- * file always has a new URL and a phone never shows an old cached copy.
+ * file always has a new URL and a phone never shows an old cached copy. The
+ * nonce makes every upload's path its own, so two slots (or a reordered
+ * carousel) never fight over one path.
  */
 export function socialFilePath(
   ownerId: string,
@@ -163,8 +165,9 @@ export function socialFilePath(
   stem: string,
   sha256: string,
   type: string,
+  nonce: string,
 ): string {
-  return `${ownerId}/${resourceId}/${slugify(stem)}-${sha256.slice(0, 12)}.${EXTENSIONS[type] ?? "bin"}`;
+  return `${ownerId}/${resourceId}/${slugify(stem)}-${sha256.slice(0, 12)}-${nonce}.${EXTENSIONS[type] ?? "bin"}`;
 }
 
 /**

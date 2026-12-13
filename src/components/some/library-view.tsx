@@ -50,13 +50,13 @@ export function LibraryView({
           Kirjasto on tyhjä. Lisää ensimmäinen kuva tai video.
         </div>
       )}
-      <ul className="grid gap-4 lg:grid-cols-2">
+      <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {resources.map((resource) => {
           const files = data.files.filter((f) => f.resource_id === resource.id);
           const upcoming = sortPosts(data.posts.filter((p) => p.resource_id === resource.id && p.planned_on && p.planned_on >= today));
           const out = posted.get(resource.id) ?? [];
           return (
-            <li key={resource.id} className={`rounded-2xl border border-[#e5e5ec] bg-white p-4 ${resource.archived_at ? "opacity-60" : ""}`}>
+            <li key={resource.id} className={`min-w-0 rounded-2xl border border-[#e5e5ec] bg-white p-4 ${resource.archived_at ? "opacity-60" : ""}`}>
               <div className="mb-1 flex items-start gap-2">
                 <div className="min-w-0 flex-1">
                   <h3 className="font-semibold">{resource.title}</h3>
@@ -67,7 +67,7 @@ export function LibraryView({
                   </p>
                 </div>
                 <button className={`${ghostButton} -mr-2 px-2`} onClick={() => onEdit(resource)} aria-label={`Muokkaa: ${resource.title}`}>
-                  <Pencil size={15} /> Muokkaa
+                  <Pencil size={15} /> <span className="hidden sm:inline">Muokkaa</span>
                 </button>
               </div>
               <p className="mb-3 text-xs">

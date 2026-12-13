@@ -155,26 +155,24 @@ function PostCard({ store, post, onEdit }: { store: SomeStore; post: SocialPost;
   }
 
   return (
-    <li className="rounded-2xl border border-[#e5e5ec] bg-white p-4">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        <div className="min-w-16">
-          <p className="text-sm font-semibold">{post.planned_on ? dayLabel(post.planned_on) : "Ei päivää"}</p>
-          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATE_STYLE[state]}`}>
-            {POST_STATE_LABEL[state]}
-          </span>
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold">{resource?.title ?? "Poistettu materiaali"}</p>
-          {resource?.note && <p className="text-sm text-[#55536a]">{resource.note}</p>}
-          {resource && (
-            <p className="text-xs text-[#8b8998]">
-              {kindLabel(resource.kind, slideCount(files))} · {resource.slug}
-            </p>
-          )}
-        </div>
-        <button className={`${ghostButton} -mr-2`} onClick={onEdit} aria-label="Muokkaa julkaisua">
-          <Pencil size={15} /> Muokkaa
+    <li className="min-w-0 rounded-2xl border border-[#e5e5ec] bg-white p-4">
+      <div className="flex items-center gap-2">
+        <p className="text-sm font-semibold">{post.planned_on ? dayLabel(post.planned_on) : "Ei päivää"}</p>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATE_STYLE[state]}`}>
+          {POST_STATE_LABEL[state]}
+        </span>
+        <button className={`${ghostButton} -mr-2 ml-auto px-2`} onClick={onEdit} aria-label="Muokkaa julkaisua">
+          <Pencil size={15} /> <span className="hidden sm:inline">Muokkaa</span>
         </button>
+      </div>
+      <div className="mt-1 min-w-0">
+        <p className="font-semibold">{resource?.title ?? "Poistettu materiaali"}</p>
+        {resource?.note && <p className="text-sm text-[#55536a]">{resource.note}</p>}
+        {resource && (
+          <p className="text-xs text-[#8b8998]">
+            {kindLabel(resource.kind, slideCount(files))} · {resource.slug}
+          </p>
+        )}
       </div>
 
       {targets.length > 0 && (

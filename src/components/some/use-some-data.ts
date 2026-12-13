@@ -77,7 +77,7 @@ export function useSomeData(ownerId: string, initial: SomeData, today: string) {
 
   /** Puts a file in a slide's slot, replacing what was there (the old copy is removed from storage). */
   async function putFileRaw(resource: SocialResource, slide: number, variant: Variant, file: File) {
-    const uploaded = await uploadSocialFile(ownerId, resource.id, `${resource.slug}-${slide + 1}-${variant}`, file);
+    const uploaded = await uploadSocialFile(ownerId, resource.id, `${resource.slug}-${variant}`, file);
     if ("error" in uploaded) throw new Error(uploaded.error);
     const existing = check(
       await supabase

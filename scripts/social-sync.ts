@@ -24,7 +24,7 @@
  * .env.local.
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,13 +157,13 @@ async function syncResource(r: ManifestResource, base: string, position: number)
       if (current?.sha256 === sha256) continue;
 
       const type = contentTypeFor(full)!;
-      const path = socialFilePath(ownerId!, resource.id, `${r.slug}-${slide + 1}-${variant}`, sha256, type);
+      const path = socialFilePath(ownerId!, resource.id, `${r.slug}-${variant}`, sha256, type, randomUUID().slice(0, 8));
       console.log(`  ${r.slug}: ${current ? "vaihdetaan" : "lisätään"} kuva ${slide + 1} ${variant} ← ${file}`);
       if (dryRun) continue;
 
       const upload = await db.storage
         .from(SOCIAL_BUCKET)
-        .upload(path, bytes, { contentType: type, cacheControl: "31536000", upsert: true });
+        .upload(path, bytes, { contentType: type, cacheControl: "31536000", upsert: false });
       if (upload.error) throw new Error(`${file}: ${upload.error.message}`);
       const row = {
         storage_path: path,

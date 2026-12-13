@@ -38,15 +38,20 @@ async function signPaths(paths: string[]): Promise<void> {
 /** Signed URLs for these paths; a path maps to undefined while loading, null when it failed. */
 export function useSignedUrls(paths: string[]): Record<string, string | null | undefined> {
   const key = paths.join("|");
-  const [, setVersion] = useState(0);
+  // The URLs live in state (not read from the module cache during render),
+  // so the React Compiler's memoisation can never hold on to a stale result.
+  const [state, setState] = useState<{ key: string; urls: Record<string, string | null> } | null>(null);
   useEffect(() => {
     let live = true;
-    void signPaths(key ? key.split("|") : []).then(() => live && setVersion((v) => v + 1));
+    const list = key ? key.split("|") : [];
+    void signPaths(list).then(() => {
+      if (live) setState({ key, urls: Object.fromEntries(list.map((p) => [p, signed.get(p)?.url ?? null])) });
+    });
     return () => {
       live = false;
     };
   }, [key]);
-  return Object.fromEntries(paths.map((p) => [p, signed.get(p)?.url]));
+  return state?.key === key ? state.urls : {};
 }
 
 export function useSignedUrl(path: string | null): string | null | undefined {
@@ -107,13 +112,12 @@ export async function uploadSocialFile(
   const problem = socialFileProblem(file);
   if (problem) return { error: problem };
   const [sha256, dims] = await Promise.all([sha256Of(file), dimensionsOf(file)]);
-  const path = socialFilePath(ownerId, resourceId, stem, sha256, file.type);
+  const path = socialFilePath(ownerId, resourceId, stem, sha256, file.type, crypto.randomUUID().slice(0, 8));
   const { error } = await createClient()
     .storage.from(SOCIAL_BUCKET)
     // The path changes with the content, so the file may be cached for a year.
     .upload(path, file, { contentType: file.type, cacheControl: "31536000", upsert: false });
-  // The same bytes uploaded again land on the same path: that is fine.
-  if (error && !/exists|duplicate/i.test(error.message)) {
+  if (error) {
     return { error: `${file.name}: lataus epäonnistui (${error.message}).` };
   }
   return {
