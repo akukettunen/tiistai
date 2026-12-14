@@ -1,8 +1,9 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CLAUDE_MODELS, type ClaudeModel, type RunnerSettings } from "@/lib/claude";
-import { Field, Hint, inputClass, selectClass } from "./ui";
+import { FolderPicker } from "./folder-picker";
+import { Field, Hint, ghostButton, inputClass, selectClass } from "./ui";
 
 /** Lines of a textarea as a list, blank lines dropped. */
 function lines(text: string): string[] {
@@ -23,6 +24,8 @@ export function RunnerSettingsFields({
   value: RunnerSettings;
   onChange: (next: RunnerSettings) => void;
 }) {
+  const [picking, setPicking] = useState(false);
+
   function set<K extends keyof RunnerSettings>(key: K, next: RunnerSettings[K]) {
     onChange({ ...value, [key]: next });
   }
@@ -45,7 +48,37 @@ export function RunnerSettingsFields({
     <details className="rounded-lg border border-[#e4e3eb] px-3 py-2" open={Boolean(value.local_folder)}>
       <summary className="cursor-pointer text-sm font-semibold text-[#29283a]">Claude</summary>
       <div className="mt-3 space-y-3">
-        {text("local_folder", "Kansio Macilla", "/Users/…/koodi/sovellus", "Ilman kansiota tikettejä ei voi antaa Claudelle.")}
+        <div>
+          <Field label="Kansio Macilla">
+            <div className="flex gap-2">
+              <input
+                className={`${inputClass} font-mono text-[13px]`}
+                value={value.local_folder}
+                placeholder="/Users/…/koodi/sovellus"
+                onChange={(event) => set("local_folder", event.target.value)}
+              />
+              <button
+                type="button"
+                className={`${ghostButton} shrink-0 border border-[#e4e3eb]`}
+                aria-expanded={picking}
+                onClick={() => setPicking((open) => !open)}
+              >
+                Valitse…
+              </button>
+            </div>
+          </Field>
+          {picking && (
+            <FolderPicker
+              initial={value.local_folder}
+              onPick={(path) => {
+                set("local_folder", path);
+                setPicking(false);
+              }}
+              onClose={() => setPicking(false)}
+            />
+          )}
+          <Hint className="mt-1">Ilman kansiota tikettejä ei voi antaa Claudelle.</Hint>
+        </div>
         {text("base_branch", "Pohjahaara", "main")}
         {text("install_command", "Asennuskomento", "npm ci")}
         <Field label="Tarkistukset (yksi per rivi)">

@@ -97,5 +97,5 @@ export async function listFolders(home: string, path: string, options: Options =
     }
     folders.push(child);
   }
-  return { path: target, parent: target === root ? null : dirname(target), folders };
+  return { home: root, path: target, parent: target === root ? null : dirname(target), folders };
 }

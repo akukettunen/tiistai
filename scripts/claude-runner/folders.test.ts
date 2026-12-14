@@ -20,6 +20,7 @@ describe("listFolders", () => {
   it("lists only visible folders, sorted, two levels", async () => {
     const listing = await listFolders(home, "");
     expect(listing.path).toBe(home);
+    expect(listing.home).toBe(home);
     expect(listing.parent).toBeNull();
     expect(listing.folders.map((f) => f.name)).toEqual(["a", "b", "c"]);
     expect(listing.folders[0].folders?.map((f) => f.name)).toEqual(["inner"]);

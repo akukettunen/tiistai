@@ -229,7 +229,7 @@ describe("Runner folder queries", () => {
     const calls: string[] = [];
     const slow: RunnerHooks["listFolders"] = (_home, path) => {
       calls.push(path);
-      return new Promise((r) => (release = () => r({ path, parent: null, folders: [] })));
+      return new Promise((r) => (release = () => r({ home: path, path, parent: null, folders: [] })));
     };
     const t = querySetup([{ id: "q1", path: "" }], slow);
     const first = t.runner.answerQueries();
