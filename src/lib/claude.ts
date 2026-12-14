@@ -114,6 +114,44 @@ export type RunnerSettings = {
   secret_vars: string[];
   default_model: ClaudeModel;
   default_cost_cap: number;
+  /** Empty: `local_folder` is the repo. Otherwise `local_folder` holds these repos, by folder name. */
+  repos: RepoSettings[];
+};
+
+/** What one repo needs: the top-level fields of a single-repo project, per repo. */
+export type RepoSettings = Pick<
+  RunnerSettings,
+  | "base_branch"
+  | "install_command"
+  | "check_commands"
+  | "preview_command"
+  | "preview_path"
+  | "migrations_folder"
+  | "migration_apply_command"
+  | "secrets_file"
+  | "secret_vars"
+> & {
+  /** The repo's folder name inside the project folder; "" for a single-repo project. */
+  name: string;
+  /** Whether Claude may change it (and the runner push it). */
+  enabled: boolean;
+};
+
+/** A repo the runner works with, and where it lives on the Mac. */
+export type RepoUnit = RepoSettings & { dir: string };
+
+export const REPO_DEFAULTS: RepoSettings = {
+  name: "",
+  enabled: true,
+  base_branch: "main",
+  install_command: "",
+  check_commands: [],
+  preview_command: "",
+  preview_path: "/",
+  migrations_folder: "",
+  migration_apply_command: "",
+  secrets_file: "",
+  secret_vars: [],
 };
 
 export const RUNNER_DEFAULTS: RunnerSettings = {
@@ -130,10 +168,37 @@ export const RUNNER_DEFAULTS: RunnerSettings = {
   secret_vars: [],
   default_model: DEFAULT_MODEL,
   default_cost_cap: DEFAULT_COST_CAP,
+  repos: [],
 };
 
 const str = (fallback: string) => z.string().catch(fallback);
 const strings = z.array(z.string()).catch([]);
+
+const repoSchema = z.object({
+  name: z.string().min(1),
+  enabled: z.boolean().catch(REPO_DEFAULTS.enabled),
+  base_branch: z.string().min(1).catch(REPO_DEFAULTS.base_branch),
+  install_command: str(REPO_DEFAULTS.install_command),
+  check_commands: strings,
+  preview_command: str(REPO_DEFAULTS.preview_command),
+  preview_path: z.string().min(1).catch(REPO_DEFAULTS.preview_path),
+  migrations_folder: str(REPO_DEFAULTS.migrations_folder),
+  migration_apply_command: str(REPO_DEFAULTS.migration_apply_command),
+  secrets_file: str(REPO_DEFAULTS.secrets_file),
+  secret_vars: strings,
+});
+
+/** Repos with a name, each with defaults for anything missing; the rest dropped. */
+const reposSchema = z
+  .array(z.unknown())
+  .catch([])
+  .transform((items) =>
+    items.flatMap((item) => {
+      const input = item && typeof item === "object" && !Array.isArray(item) ? item : {};
+      const parsed = repoSchema.safeParse({ ...REPO_DEFAULTS, ...input });
+      return parsed.success ? [parsed.data] : [];
+    }),
+  );
 
 const settingsSchema = z.object({
   local_folder: str(RUNNER_DEFAULTS.local_folder),
@@ -149,7 +214,53 @@ const settingsSchema = z.object({
   secret_vars: strings,
   default_model: z.enum(MODEL_IDS).catch(RUNNER_DEFAULTS.default_model),
   default_cost_cap: z.number().positive().catch(RUNNER_DEFAULTS.default_cost_cap),
+  repos: reposSchema,
 });
+
+export function isMultiRepo(s: Pick<RunnerSettings, "repos">): boolean {
+  return s.repos.length > 0;
+}
+
+/** The repos the runner works with: the folder itself, or the project's enabled repos inside it. */
+export function repoUnits(s: RunnerSettings): RepoUnit[] {
+  if (!isMultiRepo(s)) return [{ ...singleRepo(s), dir: s.local_folder }];
+  const folder = s.local_folder.replace(/\/+$/, "");
+  return s.repos.filter((r) => r.enabled).map((r) => ({ ...r, dir: `${folder}/${r.name}` }));
+}
+
+/** A single-repo project's top-level settings as its one repo. */
+function singleRepo(s: RunnerSettings): RepoSettings {
+  return {
+    name: "",
+    enabled: true,
+    base_branch: s.base_branch,
+    install_command: s.install_command,
+    check_commands: s.check_commands,
+    preview_command: s.preview_command,
+    preview_path: s.preview_path,
+    migrations_folder: s.migrations_folder,
+    migration_apply_command: s.migration_apply_command,
+    secrets_file: s.secrets_file,
+    secret_vars: s.secret_vars,
+  };
+}
+
+/** What is wrong with one repo's commands, or null. */
+function repoProblem(s: RepoSettings): string | null {
+  if (s.preview_command && !s.preview_command.includes("{port}")) {
+    return "Esikatselukomennossa pitää olla {port}, esim. npm run dev -- -H 127.0.0.1 -p {port}.";
+  }
+  if (s.migration_apply_command && !s.migration_apply_command.includes("{file}")) {
+    return "Migraation ajokomennossa pitää olla {file}, jotta vain tiketin oma tiedosto ajetaan.";
+  }
+  if (/\bpsql\b/.test(s.migration_apply_command) && !/ON_ERROR_STOP=(1|on)/i.test(s.migration_apply_command)) {
+    return 'Lisää psql-komentoon -v ON_ERROR_STOP=1 --single-transaction, muuten epäonnistunut migraatio näyttää onnistuneelta.';
+  }
+  if (s.migrations_folder && !s.migration_apply_command) {
+    return "Anna migraatiokansiolle myös ajokomento, muuten hyväksyttyä migraatiota ei voi ajaa.";
+  }
+  return null;
+}
 
 /** Project runner settings with defaults for anything missing or malformed. Never throws. */
 export function parseRunnerSettings(value: unknown): RunnerSettings {
@@ -162,17 +273,11 @@ export function runnerSettingsProblem(s: RunnerSettings): string | null {
   if (s.local_folder && !s.local_folder.startsWith("/")) {
     return "Kansion pitää olla koko polku, esim. /Users/sinä/koodi/sovellus.";
   }
-  if (s.preview_command && !s.preview_command.includes("{port}")) {
-    return "Esikatselukomennossa pitää olla {port}, esim. npm run dev -- -H 127.0.0.1 -p {port}.";
-  }
-  if (s.migration_apply_command && !s.migration_apply_command.includes("{file}")) {
-    return "Migraation ajokomennossa pitää olla {file}, jotta vain tiketin oma tiedosto ajetaan.";
-  }
-  if (/\bpsql\b/.test(s.migration_apply_command) && !/ON_ERROR_STOP=(1|on)/i.test(s.migration_apply_command)) {
-    return 'Lisää psql-komentoon -v ON_ERROR_STOP=1 --single-transaction, muuten epäonnistunut migraatio näyttää onnistuneelta.';
-  }
-  if (s.migrations_folder && !s.migration_apply_command) {
-    return "Anna migraatiokansiolle myös ajokomento, muuten hyväksyttyä migraatiota ei voi ajaa.";
+  if (!isMultiRepo(s)) return repoProblem(singleRepo(s));
+  for (const repo of s.repos) {
+    if (!/^[^/.][^/]*$/.test(repo.name)) return `"${repo.name}" ei kelpaa repon kansioksi: anna kansion nimi.`;
+    const problem = repoProblem(repo);
+    if (problem) return `${repo.name}: ${problem}`;
   }
   return null;
 }
@@ -212,7 +317,8 @@ export function usagePill(t: { tokens: number; cost_usd: number }): string {
 // Rows the runner writes
 // ---------------------------------------------------------------------------
 
-export type ClaudeCheck = { command: string; ok: boolean; output_tail: string };
+/** `repo` names the repo in a multi-repo project. */
+export type ClaudeCheck = { command: string; ok: boolean; output_tail: string; repo?: string };
 
 /** What a Claude message carries besides its body (ticket_messages.report). */
 export type ClaudeReport = {
@@ -225,6 +331,8 @@ export type ClaudeReport = {
   destructive: string[];
   question: string | null;
   preview_path: string;
+  /** Multi-repo projects: the repos this branch changes, and where each merges. */
+  changed_repos?: { name: string; base_branch: string }[];
 };
 
 export type TicketRun = RunUsage & {

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  REPO_DEFAULTS,
   RUNNER_DEFAULTS,
+  isMultiRepo,
+  repoUnits,
   allowedRequests,
   branchName,
   docToMarkdown,
@@ -80,6 +83,47 @@ describe("runner settings", () => {
       preview_sign_in: "off",
       local_folder: "",
     });
+  });
+});
+
+describe("repos of a project", () => {
+  const multi = parseRunnerSettings({
+    local_folder: "/Users/a/sp",
+    repos: [
+      { name: "backend", base_branch: "prod", migrations_folder: "supabase/migrations" },
+      { name: "app", enabled: false },
+      { name: "web-app", check_commands: ["npm run lint"] },
+      { base_branch: "main" },
+      "junk",
+    ],
+  });
+
+  it("parse to defaults; entries without a name are dropped", () => {
+    expect(parseRunnerSettings(null).repos).toEqual([]);
+    expect(multi.repos.map((r) => r.name)).toEqual(["backend", "app", "web-app"]);
+    expect(multi.repos[2]).toEqual({ ...REPO_DEFAULTS, name: "web-app", check_commands: ["npm run lint"] });
+    expect(multi.repos[1].enabled).toBe(false);
+  });
+
+  it("a single-repo project is one unit: the folder itself, with the top-level settings", () => {
+    const s = { ...RUNNER_DEFAULTS, local_folder: "/Users/a/app", base_branch: "dev", check_commands: ["npm test"] };
+    expect(isMultiRepo(s)).toBe(false);
+    expect(repoUnits(s)).toEqual([expect.objectContaining({ name: "", dir: "/Users/a/app", base_branch: "dev", check_commands: ["npm test"], enabled: true })]);
+  });
+
+  it("a multi-repo project is its enabled repos, in order, inside the folder", () => {
+    expect(isMultiRepo(multi)).toBe(true);
+    expect(repoUnits(multi).map((u) => [u.name, u.dir, u.base_branch])).toEqual([
+      ["backend", "/Users/a/sp/backend", "prod"],
+      ["web-app", "/Users/a/sp/web-app", "main"],
+    ]);
+  });
+
+  it("settings problems name the repo", () => {
+    expect(
+      runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "backend", preview_command: "npm run dev" }] }),
+    ).toMatch(/^backend: .*\{port\}/);
+    expect(runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "../x" }] })).toMatch(/repo/i);
   });
 });
 
