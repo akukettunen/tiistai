@@ -266,6 +266,12 @@ export function previewUrl(port: number, path: string): string {
   return `http://localhost:${port}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
+/** A redirect target that stays on this site: a path, never `//host` or a URL. */
+export function safeNextPath(next: string | null): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return "/";
+  return next;
+}
+
 /** Where "Avaa esikatselu" goes: straight to the page, or through the dev-only sign-in route. */
 export function previewOpenUrl(port: number, path: string, signIn: RunnerSettings["preview_sign_in"]): string {
   const page = path.startsWith("/") ? path : `/${path}`;

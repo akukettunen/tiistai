@@ -20,6 +20,17 @@ import {
 } from "./claude";
 import type { Ticket } from "./projects";
 
+describe("safeNextPath", () => {
+  it("keeps same-site paths and rejects the rest", async () => {
+    const { safeNextPath } = await import("./claude");
+    expect(safeNextPath("/projects?x=1")).toBe("/projects?x=1");
+    expect(safeNextPath(null)).toBe("/");
+    expect(safeNextPath("https://evil.example")).toBe("/");
+    expect(safeNextPath("//evil.example")).toBe("/");
+    expect(safeNextPath("/\\evil.example")).toBe("/");
+  });
+});
+
 describe("claude states", () => {
   it("maps claude states to ticket statuses", () => {
     expect(statusForClaudeState("queued")).toBe("in_progress");
