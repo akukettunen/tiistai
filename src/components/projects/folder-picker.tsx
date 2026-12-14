@@ -3,12 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronUp, Folder, GitBranch, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { breadcrumb, startPath, type FolderEntry, type FolderListing } from "@/lib/folders";
+import { NO_RUNNER, breadcrumb, fallsBackToHome, startPath, type FolderEntry, type FolderListing } from "@/lib/folders";
 import { ghostButton, primaryButton } from "./ui";
 
 const POLL_MS = 500;
 const TIMEOUT_MS = 10_000;
-const NO_RUNNER = "Ajuri ei vastaa — kirjoita polku käsin.";
 
 type Answer = { listing: FolderListing } | { error: string };
 
@@ -60,7 +59,7 @@ export function FolderPicker({
   }
 
   /** Shows `path` (cached or prefetched at once when known) and loads its full listing. */
-  async function open(path: string, preview?: FolderListing) {
+  async function open(path: string, preview?: FolderListing, fromStart = false) {
     const turn = ++latest.current;
     const known = cache.current.get(path) ?? preview;
     if (known) setListing(known);
@@ -73,7 +72,7 @@ export function FolderPicker({
       cache.current.set(answer.listing.path, answer.listing);
       if (path === "") cache.current.set("", answer.listing);
       setListing(answer.listing);
-    } else if (path !== "" && !known && answer.error !== NO_RUNNER) {
+    } else if (fallsBackToHome({ path, fromStart, error: answer.error })) {
       // The field's folder is gone or outside home: start from home instead.
       void open("");
     } else {
@@ -82,7 +81,7 @@ export function FolderPicker({
   }
 
   useEffect(() => {
-    void open(startPath(initial));
+    void open(startPath(initial), undefined, true);
     // Opens once, at the field's folder when the panel appears.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

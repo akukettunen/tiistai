@@ -182,7 +182,11 @@ describe("Runner", () => {
 });
 
 describe("Runner folder queries", () => {
-  function querySetup(queries: { id: string; path: string }[], listFolders?: RunnerHooks["listFolders"]) {
+  function querySetup(
+    queries: { id: string; path: string }[],
+    listFolders?: RunnerHooks["listFolders"],
+    queryTimeoutMs?: number,
+  ) {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "runner-q-")));
     mkdirSync(join(home, "proj"));
     const clock = new Date(2026, 11, 15, 10, 0);
@@ -202,7 +206,7 @@ describe("Runner folder queries", () => {
       },
     } as unknown as Db;
     const deps = { db, now: () => clock } as unknown as JobDeps;
-    const runner = new Runner(deps, {} as Jobs, { foldersHome: home, listFolders });
+    const runner = new Runner(deps, {} as Jobs, { foldersHome: home, listFolders, queryTimeoutMs });
     return { runner, home, answers, asked, deleted, clock };
   }
 
@@ -239,6 +243,18 @@ describe("Runner folder queries", () => {
     release();
     await first;
     expect(t.answers.has("q1")).toBe(true);
+  });
+
+  it("a listing that hangs is answered with an error and does not block later queries", async () => {
+    const queries = [{ id: "q1", path: "/stuck" }];
+    const hang: RunnerHooks["listFolders"] = (_home, path) =>
+      path === "/stuck" ? new Promise(() => {}) : Promise.resolve({ home: "/h", path, parent: null, folders: [] });
+    const t = querySetup(queries, hang, 30);
+    await t.runner.answerQueries();
+    expect(t.answers.get("q1")).toEqual({ error: "Kansion lukeminen kesti liian kauan" });
+    queries.push({ id: "q2", path: "" });
+    await t.runner.answerQueries();
+    expect(t.answers.get("q2")).toMatchObject({ result: { path: "" } });
   });
 
   it("deletes queries older than an hour, at most once a minute", async () => {

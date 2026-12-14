@@ -71,6 +71,8 @@ export async function listFolders(home: string, path: string, options: Options =
   };
   const deadline = Date.now() + opts.deadlineMs;
   const root = await realpath(home);
+  // The folder to list follows the same rules as its subfolders: absolute, not hidden, not skipped.
+  if (path && !isAbsolute(path)) throw new Error(OUTSIDE);
   let target: string;
   try {
     target = await realpath(path || root);
@@ -79,6 +81,8 @@ export async function listFolders(home: string, path: string, options: Options =
     throw new Error(MISSING);
   }
   if (!inside(root, target)) throw new Error(OUTSIDE);
+  const below = relative(root, target).split("/").filter(Boolean);
+  if (below.some((part) => part.startsWith(".") || opts.skip.includes(part))) throw new Error(OUTSIDE);
   if (!(await stat(target)).isDirectory()) throw new Error(MISSING);
 
   const folders: FolderEntry[] = [];

@@ -39,3 +39,14 @@ export function startPath(current: string): string {
   const path = current.trim();
   return path.startsWith("/") ? path : "";
 }
+
+/** Shown when the runner does not answer in time. */
+export const NO_RUNNER = "Ajuri ei vastaa — kirjoita polku käsin.";
+
+/**
+ * Only the folder the picker opened at (the field's value) falls back to home
+ * when it cannot be listed; errors while browsing are shown instead.
+ */
+export function fallsBackToHome(o: { path: string; fromStart: boolean; error: string }): boolean {
+  return o.fromStart && o.path !== "" && o.error !== NO_RUNNER;
+}

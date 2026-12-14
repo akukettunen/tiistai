@@ -39,6 +39,8 @@ export type RunnerHooks = {
   /** The folder picker browses under this folder; default the user's home. */
   foldersHome?: string;
   listFolders?: typeof listFolders;
+  /** A listing that takes longer is answered with an error (a stuck iCloud or network folder). */
+  queryTimeoutMs?: number;
 };
 
 const QUERY_MAX_AGE_MS = 60_000;
@@ -176,7 +178,16 @@ export class Runner {
       const home = this.hooks.foldersHome ?? homedir();
       for (const query of await db.pendingQueries(new Date(at - QUERY_MAX_AGE_MS))) {
         try {
-          await db.answerQuery(query.id, { result: await list(home, query.path) });
+          const limit = this.hooks.queryTimeoutMs ?? 5000;
+          let timer: NodeJS.Timeout | undefined;
+          const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Kansion lukeminen kesti liian kauan")), limit);
+          });
+          try {
+            await db.answerQuery(query.id, { result: await Promise.race([list(home, query.path), timeout]) });
+          } finally {
+            clearTimeout(timer);
+          }
         } catch (error) {
           await db.answerQuery(query.id, { error: (error as Error).message });
         }

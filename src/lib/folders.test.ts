@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { breadcrumb, startPath } from "./folders";
+import { NO_RUNNER, breadcrumb, fallsBackToHome, startPath } from "./folders";
+
+describe("fallsBackToHome", () => {
+  it("only the folder the picker opened at falls back to home when it cannot be listed", () => {
+    expect(fallsBackToHome({ path: "/Users/x/gone", fromStart: true, error: "Kansiota ei löydy" })).toBe(true);
+  });
+
+  it("navigation errors are shown, not hidden by a jump home", () => {
+    expect(fallsBackToHome({ path: "/Users/x/a", fromStart: false, error: "Kansiota ei löydy" })).toBe(false);
+  });
+
+  it("no fallback at home itself or when the runner does not answer", () => {
+    expect(fallsBackToHome({ path: "", fromStart: true, error: "Kansiota ei löydy" })).toBe(false);
+    expect(fallsBackToHome({ path: "/a", fromStart: true, error: NO_RUNNER })).toBe(false);
+  });
+});
 
 describe("breadcrumb", () => {
   it("starts at ~ and adds each folder below home", () => {

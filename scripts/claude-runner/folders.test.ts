@@ -39,6 +39,14 @@ describe("listFolders", () => {
     }
   });
 
+  it("refuses relative paths and hidden or skipped folders as the folder to list", async () => {
+    mkdirSync(join(home, "Library", "inner"));
+    mkdirSync(join(home, ".tiistai-runner", "worktrees"), { recursive: true });
+    for (const path of [".", "a", join(home, ".hidden"), join(home, "Library"), join(home, "Library", "inner"), join(home, ".tiistai-runner", "worktrees"), join(home, "node_modules")]) {
+      await expect(listFolders(home, path), path).rejects.toThrow("Kansio ei ole kotikansiossa");
+    }
+  });
+
   it('a missing path rejects with "Kansiota ei löydy"', async () => {
     await expect(listFolders(home, join(home, "nope"))).rejects.toThrow("Kansiota ei löydy");
     await expect(listFolders(home, join(home, "f.txt"))).rejects.toThrow("Kansiota ei löydy");
