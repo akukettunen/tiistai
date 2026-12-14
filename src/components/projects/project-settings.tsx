@@ -5,7 +5,9 @@ import { useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { DEFAULT_AREAS } from "@/lib/project-colors";
 import { PHASES, tagsOfKind, type ProjectPhase } from "@/lib/projects";
+import { parseRunnerSettings, runnerSettingsProblem } from "@/lib/claude";
 import { useProject } from "./project-workspace";
+import { RunnerSettingsFields } from "./runner-settings";
 import {
   ColorPicker,
   Dialog,
@@ -30,6 +32,7 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
   const [repoUrl, setRepoUrl] = useState(project.repo_url);
   const [checklist, setChecklist] = useState(project.release_checklist);
   const [checklistDraft, setChecklistDraft] = useState("");
+  const [runner, setRunner] = useState(() => parseRunnerSettings(project.runner));
 
   function addChecklistItem() {
     const text = checklistDraft.trim();
@@ -43,7 +46,11 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
     event.preventDefault();
     const cleanName = name.trim();
     if (!cleanName) return setError("Anna projektille nimi.");
+    const cleanRunner = { ...runner, local_folder: runner.local_folder.trim() };
+    const runnerProblem = runnerSettingsProblem(cleanRunner);
+    if (runnerProblem) return setError(runnerProblem);
     const ok = await updateProject({
+      runner: cleanRunner,
       name: cleanName,
       color,
       logo,
@@ -150,6 +157,7 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
+        <RunnerSettingsFields value={runner} onChange={setRunner} />
         {!hasAreas && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#f7f7fb] px-3 py-2 text-sm text-[#4a4858]">
             <span className="min-w-0 flex-1">

@@ -157,6 +157,23 @@ export function parseRunnerSettings(value: unknown): RunnerSettings {
   return settingsSchema.parse(input);
 }
 
+/** What is wrong with these settings, in words for the settings dialog; null when they can be saved. */
+export function runnerSettingsProblem(s: RunnerSettings): string | null {
+  if (s.local_folder && !s.local_folder.startsWith("/")) {
+    return "Kansion pitää olla koko polku, esim. /Users/sinä/koodi/sovellus.";
+  }
+  if (s.preview_command && !s.preview_command.includes("{port}")) {
+    return "Esikatselukomennossa pitää olla {port}, esim. npm run dev -- -p {port}.";
+  }
+  if (s.migration_apply_command && !s.migration_apply_command.includes("{file}")) {
+    return "Migraation ajokomennossa pitää olla {file}, jotta vain tiketin oma tiedosto ajetaan.";
+  }
+  if (s.migrations_folder && !s.migration_apply_command) {
+    return "Anna migraatiokansiolle myös ajokomento, muuten hyväksyttyä migraatiota ei voi ajaa.";
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Usage
 // ---------------------------------------------------------------------------

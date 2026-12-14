@@ -6,6 +6,7 @@ import {
   docToMarkdown,
   mergeClaudeFields,
   parseRunnerSettings,
+  runnerSettingsProblem,
   statusForClaudeState,
   usagePill,
   usageTotals,
@@ -61,6 +62,24 @@ describe("runner settings", () => {
       preview_sign_in: "off",
       local_folder: "",
     });
+  });
+});
+
+describe("runnerSettingsProblem", () => {
+  const ok = { ...RUNNER_DEFAULTS, local_folder: "/Users/a/app" };
+  it("accepts empty and complete settings", () => {
+    expect(runnerSettingsProblem(RUNNER_DEFAULTS)).toBeNull();
+    expect(runnerSettingsProblem({ ...ok, preview_command: "npm run dev -- -p {port}", migration_apply_command: "psql -f {file}" })).toBeNull();
+  });
+  it("needs an absolute folder", () => {
+    expect(runnerSettingsProblem({ ...ok, local_folder: "~/app" })).toMatch(/kansio/i);
+  });
+  it("needs {port} in the preview command and {file} in the apply command", () => {
+    expect(runnerSettingsProblem({ ...ok, preview_command: "npm run dev" })).toMatch(/\{port\}/);
+    expect(runnerSettingsProblem({ ...ok, migration_apply_command: "supabase db push" })).toMatch(/\{file\}/);
+  });
+  it("needs an apply command when a migrations folder is set", () => {
+    expect(runnerSettingsProblem({ ...ok, migrations_folder: "supabase/migrations" })).toMatch(/migraat/i);
   });
 });
 
