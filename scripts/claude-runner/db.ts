@@ -42,8 +42,8 @@ export type TicketContext = {
   messages: TicketMessage[];
   /** Estimated USD over all runs so far. */
   spent: number;
-  /** Per-run cost and session, to turn a resumed session's cumulative cost into this run's share. */
-  runCosts: { session_id: string | null; cost_usd: number }[];
+  /** Per-run usage and session, to turn a resumed session's cumulative usage into this run's share. */
+  runCosts: (RunUsage & { session_id: string | null })[];
 };
 
 export type TicketPatch = Partial<
@@ -145,11 +145,17 @@ export function createDb(cfg: RunnerConfig): Db {
           ? sb.from("project_features").select("title, description").eq("id", ticket.feature_id).single()
           : Promise.resolve({ data: null, error: null }),
         sb.from("ticket_messages").select("*").eq("ticket_id", ticketId).order("created_at"),
-        sb.from("ticket_runs").select("cost_usd, session_id").eq("ticket_id", ticketId),
+        sb.from("ticket_runs")
+          .select("cost_usd, session_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens")
+          .eq("ticket_id", ticketId),
       ]);
-      const runCosts = ((check(runs) ?? []) as { cost_usd: number; session_id: string | null }[]).map((r) => ({
+      const runCosts = ((check(runs) ?? []) as (RunUsage & { session_id: string | null })[]).map((r) => ({
         session_id: r.session_id,
         cost_usd: Number(r.cost_usd),
+        input_tokens: Number(r.input_tokens),
+        output_tokens: Number(r.output_tokens),
+        cache_read_tokens: Number(r.cache_read_tokens),
+        cache_write_tokens: Number(r.cache_write_tokens),
       }));
       const p = check(project) as { id: string; key: string; name: string; description: string; runner: unknown };
       return {

@@ -346,11 +346,13 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
     clearInterval(beat);
   }
 
-  // A resumed session reports its cumulative cost; record this run's share.
+  // A resumed session reports cumulative cost and tokens (measured on the CLI); record this run's share.
   const usage = { ...result.usage };
   if (result.sessionId && result.sessionId === sessionId) {
-    const before = ctx.runCosts.filter((r) => r.session_id === sessionId).reduce((s, r) => s + r.cost_usd, 0);
-    usage.cost_usd = Math.max(0, usage.cost_usd - before);
+    const earlier = ctx.runCosts.filter((r) => r.session_id === sessionId);
+    for (const key of ["cost_usd", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"] as const) {
+      usage[key] = Math.max(0, usage[key] - earlier.reduce((s, r) => s + r[key], 0));
+    }
   }
   const finish = (state: "succeeded" | "failed" | "cancelled", error = "") =>
     deps.db.finishRun(runId, { ...usage, state, error, session_id: result.sessionId, ended_at: deps.now().toISOString() });

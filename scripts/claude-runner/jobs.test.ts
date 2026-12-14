@@ -33,6 +33,10 @@ type Run = {
   cost_usd: number;
   session_id?: string | null;
   error?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
 };
 
 function fakeDb(settings: () => RunnerSettings) {
@@ -79,7 +83,16 @@ function fakeDb(settings: () => RunnerSettings) {
         checklist: [],
         messages: messages.filter((m) => m.ticket_id === id),
         spent: runs.filter((r) => r.ticket_id === id).reduce((s, r) => s + r.cost_usd, 0),
-        runCosts: runs.filter((r) => r.ticket_id === id).map((r) => ({ session_id: r.session_id ?? null, cost_usd: r.cost_usd })),
+        runCosts: runs
+          .filter((r) => r.ticket_id === id)
+          .map((r) => ({
+            session_id: r.session_id ?? null,
+            cost_usd: r.cost_usd,
+            input_tokens: r.input_tokens ?? 0,
+            output_tokens: r.output_tokens ?? 0,
+            cache_read_tokens: r.cache_read_tokens ?? 0,
+            cache_write_tokens: r.cache_write_tokens ?? 0,
+          })),
       };
     },
     async startRun(ticketId, kind, model) {
@@ -319,9 +332,11 @@ describe("jobs", () => {
     await buildJob(deps, "t1", signal);
     fake.developerSays("t1", "Tee siitä punainen");
     // A resumed session reports its cumulative cost; the run records only its share.
-    ai.turns.push(() => ({ usage: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 1.25 } }));
+    // Measured on the real CLI: modelUsage tokens and total_cost_usd both accumulate over a resumed session.
+    ai.turns.push(() => ({ usage: { input_tokens: 25, output_tokens: 12, cache_read_tokens: 100, cache_write_tokens: 7, cost_usd: 1.25 } }));
     await buildJob(deps, "t1", signal);
     expect(fake.runs[1].cost_usd).toBeCloseTo(0.75);
+    expect(fake.runs[1]).toMatchObject({ input_tokens: 15, output_tokens: 7, cache_read_tokens: 100, cache_write_tokens: 7 });
     expect(ai.calls[1].args.join(" ")).toContain("--resume sess-1");
     expect(ai.calls[1].prompt).toContain("Tee siitä punainen");
     expect(fake.runs[1].kind).toBe("followup");
