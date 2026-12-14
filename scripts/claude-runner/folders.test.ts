@@ -1,0 +1,83 @@
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import { listFolders } from "./folders";
+
+describe("listFolders", () => {
+  let home: string;
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), "runner-home-")));
+    for (const dir of ["a/inner", "b/.git", ".hidden", "node_modules", "Library", "c/.git", "a/.secret"]) {
+      mkdirSync(join(home, dir), { recursive: true });
+    }
+    writeFileSync(join(home, "b/.git/HEAD"), "ref: refs/heads/dev\n");
+    writeFileSync(join(home, "c/.git/HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+    writeFileSync(join(home, "f.txt"), "x");
+    symlinkSync(tmpdir(), join(home, "out"));
+  });
+
+  it("lists only visible folders, sorted, two levels", async () => {
+    const listing = await listFolders(home, "");
+    expect(listing.path).toBe(home);
+    expect(listing.parent).toBeNull();
+    expect(listing.folders.map((f) => f.name)).toEqual(["a", "b", "c"]);
+    expect(listing.folders[0].folders?.map((f) => f.name)).toEqual(["inner"]);
+  });
+
+  it("marks repos with their branch", async () => {
+    const [a, b, c] = (await listFolders(home, "")).folders;
+    expect(a).toMatchObject({ is_repo: false, branch: null });
+    expect(b).toMatchObject({ is_repo: true, branch: "dev", path: join(home, "b") });
+    expect(c).toMatchObject({ is_repo: true, branch: "0123456" });
+  });
+
+  it("refuses paths outside home, symlinks included", async () => {
+    for (const path of ["/", join(home, ".."), join(home, "out"), `${home}-other`]) {
+      await expect(listFolders(home, path)).rejects.toThrow("Kansio ei ole kotikansiossa");
+    }
+  });
+
+  it('a missing path rejects with "Kansiota ei löydy"', async () => {
+    await expect(listFolders(home, join(home, "nope"))).rejects.toThrow("Kansiota ei löydy");
+    await expect(listFolders(home, join(home, "f.txt"))).rejects.toThrow("Kansiota ei löydy");
+  });
+
+  it("a folder it cannot read → error", async () => {
+    const dir = join(home, "a");
+    chmodSync(dir, 0);
+    try {
+      await expect(listFolders(home, dir)).rejects.toThrow();
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
+
+  it("a subfolder it cannot read is listed without its own subfolders", async () => {
+    const dir = join(home, "a");
+    chmodSync(dir, 0);
+    try {
+      const a = (await listFolders(home, "")).folders.find((f) => f.name === "a");
+      expect(a).toMatchObject({ name: "a", folders: [] });
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
+
+  it("parent of a subfolder is its parent path", async () => {
+    const listing = await listFolders(home, join(home, "a"));
+    expect(listing.parent).toBe(home);
+    expect(listing.folders.map((f) => f.name)).toEqual(["inner"]);
+  });
+
+  it("caps a level at max", async () => {
+    expect((await listFolders(home, "", { max: 1 })).folders).toHaveLength(1);
+  });
+
+  it("skips the runner's own folder", async () => {
+    mkdirSync(join(home, ".tiistai-runner"));
+    mkdirSync(join(home, "d"));
+    const names = (await listFolders(home, "", { skip: ["d"] })).folders.map((f) => f.name);
+    expect(names).not.toContain("d");
+  });
+});
