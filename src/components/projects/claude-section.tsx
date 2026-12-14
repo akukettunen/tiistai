@@ -13,9 +13,10 @@ import {
   previewOpenUrl,
   usagePill,
   type ClaudeModel,
+  type ClaudeRequest,
   type ClaudeState,
 } from "@/lib/claude";
-import type { Ticket } from "@/lib/projects";
+import type { Project, Ticket } from "@/lib/projects";
 import { ClaudeReportView, ClaudeThread } from "./claude-thread";
 import { useProject } from "./project-workspace";
 import { useClaudeThread } from "./use-claude-thread";
@@ -60,9 +61,28 @@ function useElapsed(since: string | undefined, running: boolean): string {
   return `${minutes} min`;
 }
 
-/** Hand the ticket to Claude, follow its work, review and finish it. */
+export type RequestClaude = (
+  ticketId: string,
+  kind: ClaudeRequest,
+  opts?: { body?: string; model?: ClaudeModel; costCap?: number },
+) => Promise<boolean>;
+
+/** Hand the ticket to Claude, follow its work, review and finish it (on its project page). */
 export function ClaudeSection({ ticket }: { ticket: Ticket }) {
   const { project, requestClaude } = useProject();
+  return <ClaudePanel ticket={ticket} project={project} requestClaude={requestClaude} />;
+}
+
+/** The ticket's Claude controls; also used on the Claude review page. */
+export function ClaudePanel({
+  ticket,
+  project,
+  requestClaude,
+}: {
+  ticket: Ticket;
+  project: Pick<Project, "runner">;
+  requestClaude: RequestClaude;
+}) {
   const settings = parseRunnerSettings(project.runner);
   const busy = isClaudeBusy(ticket);
   const { runs, messages, totals, refresh } = useClaudeThread(ticket.id, busy);
