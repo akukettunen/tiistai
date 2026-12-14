@@ -123,3 +123,35 @@ end;
 $$;
 
 rollback;
+
+-- As the app's role: claude_* columns are writable only through request_claude,
+-- and the developer cannot post as Claude.
+begin;
+create temp table _ids on commit drop as
+  with o as (select id from auth.users order by created_at limit 1),
+  p as (insert into public.projects (owner_id, name, key, runner)
+        select id, 'Test', 'ZZD', '{"local_folder":"/tmp/x"}' from o returning id, owner_id)
+  select p.id as project_id, p.owner_id from p;
+create temp table _t on commit drop as
+  with t as (insert into public.tickets (owner_id, project_id, title)
+             select owner_id, project_id, 'g' from _ids returning id) select id from t;
+grant select on _ids, _t to authenticated;
+select set_config('request.jwt.claims',
+  json_build_object('role', 'authenticated', 'sub', (select owner_id from _ids))::text, true);
+set local role authenticated;
+do $$
+declare t uuid := (select id from _t); failed boolean := false;
+begin
+  begin update public.tickets set claude_state = 'merged' where id = t; exception when others then failed := true; end;
+  if not failed then raise exception 'direct claude_state write should fail for authenticated'; end if;
+  perform public.request_claude(t, 'run');
+  if (select claude_state from public.tickets where id = t) <> 'queued' then raise exception 'rpc should queue'; end if;
+  update public.tickets set title = 'ok' where id = t;
+  failed := false;
+  begin
+    insert into public.ticket_messages (owner_id, ticket_id, author, body)
+    select owner_id, t, 'claude', 'x' from public.tickets where id = t;
+  exception when others then failed := true; end;
+  if not failed then raise exception 'authenticated should not post as claude'; end if;
+end $$;
+rollback;
