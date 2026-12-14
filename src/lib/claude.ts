@@ -368,6 +368,16 @@ export type TicketMessage = {
   created_at: string;
 };
 
+/** The runner's message after a rejection starts with this; a new run's budget counts from there. */
+export const REJECTED = "Hylätty: ";
+
+/** What counts against the cost cap: runs since the latest rejection (a rejection starts over). */
+export function budgetSpent(runs: { cost_usd: number; started_at: string }[], messages: TicketMessage[]): number {
+  const rejected = messages.findLast((m) => m.author === "runner" && m.body.startsWith(REJECTED));
+  const since = rejected ? new Date(rejected.created_at).getTime() : -Infinity;
+  return runs.filter((r) => new Date(r.started_at).getTime() > since).reduce((sum, r) => sum + Number(r.cost_usd), 0);
+}
+
 /** The runner's message after applying a migration file: this prefix, then the file name. */
 export const MIGRATION_APPLIED = "Migraatio ajettu: ";
 

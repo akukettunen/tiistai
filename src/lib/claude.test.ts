@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  REJECTED,
   REPO_DEFAULTS,
   RUNNER_DEFAULTS,
+  budgetSpent,
   isMultiRepo,
   repoUnits,
   allowedRequests,
@@ -83,6 +85,28 @@ describe("runner settings", () => {
       preview_sign_in: "off",
       local_folder: "",
     });
+  });
+});
+
+describe("budgetSpent", () => {
+  const msg = (body: string, created_at: string, author: TicketMessage["author"] = "runner") =>
+    ({ id: created_at, ticket_id: "t", author, body, report: null, created_at }) as TicketMessage;
+  const runs = [
+    { cost_usd: 1, started_at: "2026-12-15T09:00:00Z" },
+    { cost_usd: 2, started_at: "2026-12-15T11:00:00Z" },
+  ];
+
+  it("counts every run when nothing was rejected", () => {
+    expect(budgetSpent(runs, [msg("Yhdistetty mainiin abc", "2026-12-15T10:00:00Z")])).toBe(3);
+  });
+
+  it("counts only runs after the latest rejection", () => {
+    expect(budgetSpent(runs, [msg(`${REJECTED}haara ja työkopio poistettu.`, "2026-12-15T10:00:00Z")])).toBe(2);
+    expect(budgetSpent(runs, [msg(`${REJECTED}x`, "2026-12-15T12:00:00Z")])).toBe(0);
+  });
+
+  it("a developer message that looks like a rejection does not reset it", () => {
+    expect(budgetSpent(runs, [msg(`${REJECTED}x`, "2026-12-15T12:00:00Z", "developer")])).toBe(3);
   });
 });
 

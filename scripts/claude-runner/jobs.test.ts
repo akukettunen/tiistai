@@ -7,6 +7,7 @@ import {
   NO_CLAUDE,
   REPO_DEFAULTS,
   RUNNER_DEFAULTS,
+  budgetSpent,
   type ClaudeReport,
   type RunnerSettings,
   type TicketMessage,
@@ -41,6 +42,7 @@ type Run = {
   model: string;
   state: string;
   cost_usd: number;
+  started_at: string;
   session_id?: string | null;
   error?: string;
   input_tokens?: number;
@@ -92,7 +94,10 @@ function fakeDb(settings: () => RunnerSettings) {
         feature: null,
         checklist: [],
         messages: messages.filter((m) => m.ticket_id === id),
-        spent: runs.filter((r) => r.ticket_id === id).reduce((s, r) => s + r.cost_usd, 0),
+        spent: budgetSpent(
+          runs.filter((r) => r.ticket_id === id),
+          messages.filter((m) => m.ticket_id === id),
+        ),
         runCosts: runs
           .filter((r) => r.ticket_id === id)
           .map((r) => ({
@@ -107,7 +112,7 @@ function fakeDb(settings: () => RunnerSettings) {
     },
     async startRun(ticketId, kind, model) {
       const id = `run${++n}`;
-      runs.push({ id, ticket_id: ticketId, kind, model, state: "running", cost_usd: 0 });
+      runs.push({ id, ticket_id: ticketId, kind, model, state: "running", cost_usd: 0, started_at: new Date(Date.now() + ++n).toISOString() });
       return id;
     },
     async finishRun(runId, patch) {
@@ -330,6 +335,14 @@ describe("jobs", () => {
     expect(ticket()).toMatchObject({ claude_state: "failed", claude_error: "Kustannusraja täyttyi" });
     expect(git(repos.source, "branch", "--list", "claude/SUP-1-lihavoi-numero")).not.toBe("");
     expect(fake.runs[0].state).toBe("failed");
+  });
+
+  it("after a rejection a new run gets the whole cost cap again", async () => {
+    ai.turns.push(() => ({ usage: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 4 } }));
+    await buildJob(deps, "t1", signal);
+    await rejectJob(deps, "t1");
+    await buildJob(deps, "t1", signal);
+    expect(ai.calls[1].args.join(" ")).toContain("--max-budget-usd 10.00");
   });
 
   it("does not start Claude when the cap is already spent", async () => {

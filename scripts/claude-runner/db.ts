@@ -7,6 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
+  budgetSpent,
   parseRunnerSettings,
   type ClaudeReport,
   type ClaudeRequest,
@@ -151,10 +152,12 @@ export function createDb(cfg: RunnerConfig): Db {
           : Promise.resolve({ data: null, error: null }),
         sb.from("ticket_messages").select("*").eq("ticket_id", ticketId).order("created_at"),
         sb.from("ticket_runs")
-          .select("cost_usd, session_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens")
+          .select("cost_usd, started_at, session_id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens")
           .eq("ticket_id", ticketId),
       ]);
-      const runCosts = ((check(runs) ?? []) as (RunUsage & { session_id: string | null })[]).map((r) => ({
+      const runRows = (check(runs) ?? []) as (RunUsage & { session_id: string | null; started_at: string })[];
+      const threadMessages = (check(messages) ?? []) as TicketMessage[];
+      const runCosts = runRows.map((r) => ({
         session_id: r.session_id,
         cost_usd: Number(r.cost_usd),
         input_tokens: Number(r.input_tokens),
@@ -170,8 +173,8 @@ export function createDb(cfg: RunnerConfig): Db {
         settings: parseRunnerSettings(p.runner),
         feature: check(feature) as TicketContext["feature"],
         checklist: ticket.checklist ?? [],
-        messages: (check(messages) ?? []) as TicketMessage[],
-        spent: runCosts.reduce((sum, r) => sum + r.cost_usd, 0),
+        messages: threadMessages,
+        spent: budgetSpent(runRows, threadMessages),
         runCosts,
       };
     },

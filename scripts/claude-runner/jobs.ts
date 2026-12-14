@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, 
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   MIGRATION_APPLIED,
+  REJECTED,
   REPO_DEFAULTS,
   allRepoUnits,
   appliedMigrations,
@@ -801,7 +802,7 @@ export function rejectJob(deps: JobDeps, ticketId: string): Promise<void> {
       claude_session_id: null,
       ...(ownsBranchField(ctx) ? { branch: "" } : {}),
     });
-    await deps.db.addMessage(ticketId, "runner", "Hylätty: haara ja työkopio poistettu.");
+    await deps.db.addMessage(ticketId, "runner", `${REJECTED}haara ja työkopio poistettu.`);
   });
 }
 
