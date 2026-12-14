@@ -15,8 +15,19 @@ export function commitFile(cwd: string, file: string, content: string, message =
   git(cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message);
 }
 
+/**
+ * Drops git config injected through the environment (GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS),
+ * such as the runner's push block when these tests run as a project's checks: the temp repos are the tests' own.
+ */
+function dropInheritedGitConfig() {
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("GIT_CONFIG")) delete process.env[key];
+  }
+}
+
 /** origin (bare) + source (the developer's checkout, on another branch with uncommitted work). */
 export function makeRepos() {
+  dropInheritedGitConfig();
   const root = mkdtempSync(join(tmpdir(), "runner-git-"));
   const origin = join(root, "origin.git");
   const source = join(root, "source");

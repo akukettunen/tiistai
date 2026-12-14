@@ -89,3 +89,24 @@ describe("git worktrees", () => {
     expect(git(repos.origin, "log", "-1", "--format=%s", "main")).toBe("other.txt");
   });
 });
+
+describe("test repos under the runner's no-push env", () => {
+  // The runner runs a project's checks with a push-blocking git config; its own tests must still pass there.
+  it("still work when the checks run with the runner's no-push git config", async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "remote.origin.pushurl",
+      GIT_CONFIG_VALUE_0: "file:///dev/null/push-denied",
+    });
+    try {
+      const repos = makeRepos();
+      const wt = join(repos.root, "wt", "X-2");
+      await ensureWorktree(repos.source, wt, "claude/X-2-a", "main");
+      commitFile(wt, "feature.txt", "x");
+      expect((await pushToBase(wt, "main")).ok).toBe(true);
+    } finally {
+      process.env = saved;
+    }
+  });
+});
