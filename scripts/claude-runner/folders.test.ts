@@ -47,6 +47,23 @@ describe("listFolders", () => {
     }
   });
 
+  it("does not look inside macOS-protected folders until they are opened", async () => {
+    for (const dir of ["Downloads/x/.git", "Pictures/y", "Movies", "Music"]) mkdirSync(join(home, dir), { recursive: true });
+    mkdirSync(join(home, "Downloads", ".git"));
+    const listing = await listFolders(home, "");
+    for (const name of ["Downloads", "Pictures", "Movies", "Music"]) {
+      expect(listing.folders.find((f) => f.name === name), name).toEqual({
+        name,
+        path: join(home, name),
+        is_repo: false,
+        branch: null,
+        folders: [],
+      });
+    }
+    // Opened directly, they list as usual.
+    expect((await listFolders(home, join(home, "Downloads"))).folders.map((f) => f.name)).toEqual(["x"]);
+  });
+
   it('a missing path rejects with "Kansiota ei löydy"', async () => {
     await expect(listFolders(home, join(home, "nope"))).rejects.toThrow("Kansiota ei löydy");
     await expect(listFolders(home, join(home, "f.txt"))).rejects.toThrow("Kansiota ei löydy");

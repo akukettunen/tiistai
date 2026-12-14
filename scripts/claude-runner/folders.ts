@@ -8,6 +8,8 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import type { FolderEntry, FolderListing } from "../../src/lib/folders";
 
 const SKIP = ["Library", "node_modules", ".Trash", ".tiistai-runner"];
+/** Home folders macOS guards with a privacy prompt; the runner looks inside only when the user opens one. */
+const PROTECTED = ["Downloads", "Movies", "Music", "Pictures"];
 const OUTSIDE = "Kansio ei ole kotikansiossa";
 const MISSING = "Kansiota ei löydy";
 
@@ -87,6 +89,11 @@ export async function listFolders(home: string, path: string, options: Options =
 
   const folders: FolderEntry[] = [];
   for (const name of await subfolders(root, target, opts, deadline)) {
+    if (target === root && PROTECTED.includes(name)) {
+      // Looking inside would make macOS ask the user (or deny) for the background runner: only when opened.
+      folders.push({ name, path: join(target, name), is_repo: false, branch: null, folders: [] });
+      continue;
+    }
     const child = await entry(join(target, name), name);
     child.folders = [];
     if (Date.now() < deadline) {
