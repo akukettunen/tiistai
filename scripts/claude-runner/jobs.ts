@@ -11,6 +11,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
+  DEPLOY_WATCHING,
   MIGRATION_APPLIED,
   REJECTED,
   REPO_DEFAULTS,
@@ -42,6 +43,7 @@ import {
   removeWorktree,
 } from "./git";
 import { writeRunSettings } from "./guard-hook";
+import type { DeployWatch } from "./deploys";
 import type { Previews } from "./previews";
 import { buildPrompt, followUpPrompt } from "./prompt";
 
@@ -53,6 +55,8 @@ export type JobDeps = {
   now: () => Date;
   /** The runner's own checkout (~/.tiistai-runner/self): guard hook and screenshot script. */
   selfDir: string;
+  /** Follows the deploy of a merged commit (Amplify); absent in tests that do not care. */
+  deploys?: { add: (watch: DeployWatch) => void };
 };
 
 type FollowUp = { kind: "reply" | "after_migration" | "fix_conflict"; body: string };
@@ -772,6 +776,25 @@ async function merge(deps: JobDeps, ctx: TicketContext) {
         ? `Yhdistetty: ${pushed.map((p) => `${p.unit.name} → ${p.unit.base_branch} ${p.sha}`).join(", ")}`
         : `Yhdistetty mainiin ${pushed[0].sha}`,
     );
+    const watched = pushed.filter((p) => p.unit.deploy_watch);
+    if (deps.deploys && watched.length) {
+      const since = deps.now().toISOString();
+      for (const p of watched) {
+        deps.deploys.add({
+          ticketId,
+          repo: p.unit.name,
+          appId: p.unit.deploy_watch,
+          branch: p.unit.base_branch,
+          sha: p.sha,
+          since,
+        });
+      }
+      await deps.db.addMessage(
+        ticketId,
+        "runner",
+        `${DEPLOY_WATCHING}${watched.map((p) => `${p.unit.name ? `${p.unit.name} → ` : ""}${p.unit.base_branch}`).join(", ")} (Amplify)`,
+      );
+    }
     return;
   }
   return needsInput(
@@ -806,6 +829,9 @@ export function rejectJob(deps: JobDeps, ticketId: string): Promise<void> {
   });
 }
 
+const NO_PREVIEW =
+  "Esikatselua ei voi käynnistää: yhdelläkään repolla ei ole esikatselukomentoa. Lisää se projektin asetuksiin (esim. npm run dev -- -H 127.0.0.1 -p {port}).";
+
 export async function previewJob(deps: JobDeps, ticketId: string): Promise<void> {
   try {
     const ctx = await deps.db.loadTicketContext(ticketId);
@@ -814,7 +840,13 @@ export async function previewJob(deps: JobDeps, ticketId: string): Promise<void>
       await deps.db.addMessage(ticketId, "runner", "Esikatselua ei voi käynnistää: työkopio puuttuu.");
       return;
     }
-    const port = await startPreview(deps, ctx, ticketDir, repoUnits(ctx.settings));
+    const units = repoUnits(ctx.settings);
+    if (!previewUnit(units)) {
+      await deps.db.setTicket(ticketId, { preview_port: null });
+      await deps.db.addMessage(ticketId, "runner", NO_PREVIEW);
+      return;
+    }
+    const port = await startPreview(deps, ctx, ticketDir, units);
     await deps.db.setTicket(ticketId, { preview_port: port });
   } catch (error) {
     await deps.db.addMessage(ticketId, "runner", `Esikatselu ei käynnistynyt: ${(error as Error).message}`).catch(() => {});

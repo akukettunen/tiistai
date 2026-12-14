@@ -8,6 +8,7 @@ import {
   REPO_DEFAULTS,
   RUNNER_DEFAULTS,
   budgetSpent,
+  DEPLOY_WATCHING,
   type ClaudeReport,
   type RunnerSettings,
   type TicketMessage,
@@ -25,6 +26,7 @@ import {
   rejectJob,
   type JobDeps,
 } from "./jobs";
+import type { DeployWatch } from "./deploys";
 import { Previews } from "./previews";
 import { advanceMain, commitFile, git, lastSubject, makeRepoFolder, makeRepos } from "./test-repos";
 
@@ -649,6 +651,40 @@ describe("jobs in a folder of repos", () => {
     expect(runnerSaid().at(-1)).toMatch(/^Yhdistetty: backend → main [0-9a-f]+, web → main [0-9a-f]+$/);
     expect(existsSync(ticketDir())).toBe(false);
     expect(git(join(product.folder, "web"), "branch", "--list", "claude/*")).toBe("");
+  });
+
+  it("after the merge the runner follows the deploy of each repo that has an Amplify app", async () => {
+    const watched: DeployWatch[] = [];
+    deps.deploys = { add: (w) => void watched.push(w) };
+    settings.repos.find((r) => r.name === "web")!.deploy_watch = "d2z1";
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    await mergeJob(deps, "t1");
+    expect(watched).toEqual([
+      {
+        ticketId: "t1",
+        repo: "web",
+        appId: "d2z1",
+        branch: "main",
+        sha: git(product.origins.web, "rev-parse", "--short", "main"),
+        since: new Date(2026, 11, 15, 10, 0).toISOString(),
+      },
+    ]);
+    expect(runnerSaid().at(-1)).toBe(`${DEPLOY_WATCHING}web → main (Amplify)`);
+  });
+
+  it("asking for a preview when no repo has a preview command says so instead of doing nothing", async () => {
+    for (const r of settings.repos) r.preview_command = "";
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+    });
+    await buildJob(deps, "t1", signal);
+    await previewJob(deps, "t1");
+    expect(ticket().preview_port).toBeNull();
+    expect(runnerSaid().at(-1)).toMatch(/esikatselukomento/i);
   });
 
   it("a failing check in one repo stops the merge before anything is pushed", async () => {

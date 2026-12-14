@@ -1,5 +1,5 @@
 /** What the Claude review page collects: tickets waiting on the user, by section, oldest first. */
-import type { ClaudeState } from "./claude";
+import { DEPLOY_FAILED, DEPLOYED, type ClaudeState } from "./claude";
 
 export type WaitingSection = "questions" | "review" | "failed";
 
@@ -27,4 +27,28 @@ export function groupWaiting<T extends { claude_state: ClaudeState | null; since
   }
   for (const list of Object.values(groups)) list.sort((a, b) => a.since.localeCompare(b.since));
   return groups;
+}
+
+type DeployMessage = { ticket_id: string; body: string; created_at: string };
+
+/** Which deploy a message is about: "web → main" or "main". */
+function deployTarget(body: string): string | null {
+  const rest = body.startsWith(DEPLOY_FAILED) ? body.slice(DEPLOY_FAILED.length) : body.startsWith(DEPLOYED) ? body.slice(DEPLOYED.length) : null;
+  if (rest === null) return null;
+  return rest.split(/: | \(/)[0];
+}
+
+/** Tickets whose latest deploy of some repo failed, with those failure messages (oldest first). */
+export function failedDeploys(messages: DeployMessage[]): Map<string, { body: string; created_at: string }[]> {
+  const latest = new Map<string, DeployMessage>();
+  for (const m of [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    const target = deployTarget(m.body);
+    if (target !== null) latest.set(`${m.ticket_id}\u0000${target}`, m);
+  }
+  const failed = new Map<string, { body: string; created_at: string }[]>();
+  for (const m of latest.values()) {
+    if (!m.body.startsWith(DEPLOY_FAILED)) continue;
+    failed.set(m.ticket_id, [...(failed.get(m.ticket_id) ?? []), { body: m.body, created_at: m.created_at }]);
+  }
+  return failed;
 }

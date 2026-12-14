@@ -5,7 +5,8 @@ import { useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { DEFAULT_AREAS } from "@/lib/project-colors";
 import { PHASES, tagsOfKind, type ProjectPhase } from "@/lib/projects";
-import { parseRunnerSettings, runnerSettingsProblem } from "@/lib/claude";
+import { OUTDATED_TEXT, pageIsOutdated } from "@/lib/app-version";
+import { parseRunnerSettings, runnerForSave, runnerSettingsProblem } from "@/lib/claude";
 import { useProject } from "./project-workspace";
 import { RunnerSettingsFields } from "./runner-settings";
 import {
@@ -46,11 +47,14 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
     event.preventDefault();
     const cleanName = name.trim();
     if (!cleanName) return setError("Anna projektille nimi.");
+    // An old build does not know newer settings and would save over them.
+    if (pageIsOutdated()) return setError(OUTDATED_TEXT);
     const cleanRunner = { ...runner, local_folder: runner.local_folder.trim() };
     const runnerProblem = runnerSettingsProblem(cleanRunner);
     if (runnerProblem) return setError(runnerProblem);
     const ok = await updateProject({
-      runner: cleanRunner,
+      // Keys this build does not know (from a newer one) are kept as they are.
+      runner: runnerForSave(project.runner, cleanRunner),
       name: cleanName,
       color,
       logo,

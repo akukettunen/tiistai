@@ -4,6 +4,7 @@ import {
   REPO_DEFAULTS,
   RUNNER_DEFAULTS,
   budgetSpent,
+  runnerForSave,
   isMultiRepo,
   repoUnits,
   allowedRequests,
@@ -160,6 +161,31 @@ describe("repos of a project", () => {
       runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "backend", preview_command: "npm run dev" }] }),
     ).toMatch(/^backend: .*\{port\}/);
     expect(runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "../x" }] })).toMatch(/repo/i);
+  });
+});
+
+describe("runnerForSave", () => {
+  it("keeps keys a newer build saved, and overwrites the ones this build knows", () => {
+    const saved = { local_folder: "/old", future_setting: { a: 1 } };
+    const next = { ...RUNNER_DEFAULTS, local_folder: "/new" };
+    expect(runnerForSave(saved, next)).toEqual({ ...next, future_setting: { a: 1 } });
+  });
+  it("works when nothing was saved", () => {
+    expect(runnerForSave(null, RUNNER_DEFAULTS)).toEqual(RUNNER_DEFAULTS);
+    expect(runnerForSave([1], RUNNER_DEFAULTS)).toEqual(RUNNER_DEFAULTS);
+  });
+});
+
+describe("deploy_watch", () => {
+  it("is kept per repo and for a single repo, empty by default", () => {
+    const multi = parseRunnerSettings({ local_folder: "/a", repos: [{ name: "web", deploy_watch: "d2z1tjxxgrp5h" }, { name: "api" }] });
+    expect(repoUnits(multi).map((u) => u.deploy_watch)).toEqual(["d2z1tjxxgrp5h", ""]);
+    expect(repoUnits(parseRunnerSettings({ local_folder: "/a", deploy_watch: "abc123" }))[0].deploy_watch).toBe("abc123");
+  });
+  it("must be an Amplify app id", () => {
+    const ok = { ...RUNNER_DEFAULTS, local_folder: "/a" };
+    expect(runnerSettingsProblem({ ...ok, deploy_watch: "d2z1tjxxgrp5h" })).toBeNull();
+    expect(runnerSettingsProblem({ ...ok, deploy_watch: "--profile x" })).toMatch(/Amplify/);
   });
 });
 

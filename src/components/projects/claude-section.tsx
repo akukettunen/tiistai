@@ -13,6 +13,7 @@ import {
   previewOpenUrl,
   usagePill,
   type ClaudeModel,
+  repoUnits,
   type ClaudeRequest,
   type ClaudeState,
 } from "@/lib/claude";
@@ -92,6 +93,7 @@ export function ClaudePanel({
   const [sending, setSending] = useState(false);
   // A stopped preview is started by the runner; the button turns into the link once it has a port.
   const waitingPreview = ticket.claude_request === "preview";
+  const canPreview = repoUnits(settings).some((u) => u.preview_command);
   const allowed = allowedRequests(ticket);
   const report = latestReport(messages);
   const state = ticket.claude_state;
@@ -265,10 +267,14 @@ export function ClaudePanel({
 
       {state === "review" && (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={ghostButton} onClick={openPreview} disabled={waitingPreview}>
-            <ExternalLink size={14} />
-            {waitingPreview ? "Käynnistetään…" : "Avaa esikatselu"}
-          </button>
+          {canPreview ? (
+            <button type="button" className={ghostButton} onClick={openPreview} disabled={waitingPreview}>
+              <ExternalLink size={14} />
+              {waitingPreview ? "Käynnistetään…" : "Avaa esikatselu"}
+            </button>
+          ) : (
+            <span className="text-xs text-[#8b8998]">Ei esikatselua: lisää esikatselukomento projektin asetuksiin.</span>
+          )}
           {ticket.preview_port && <span className="font-mono text-xs text-[#8b8998]">localhost:{ticket.preview_port}</span>}
           <span className="ml-auto flex gap-2">
             <button type="button" className={dangerButton} onClick={reject} disabled={sending}>

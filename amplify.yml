@@ -9,6 +9,8 @@ frontend:
         # Amplify console env vars are build-only unless copied into .env.production
         # for Next.js SSR / API routes (see Amplify SSR env docs).
         - env | grep -e '^MCP_TOKEN=' -e '^MCP_OWNER_ID=' -e '^SUPABASE_SECRET_KEY=' -e '^MAIL_ENCRYPTION_KEY=' -e '^NEXT_PUBLIC_' >> .env.production || true
+        # The build's commit: open pages compare it with /api/version and ask to reload.
+        - echo "NEXT_PUBLIC_APP_VERSION=$AWS_COMMIT_ID" >> .env.production
         - npm run build
   artifacts:
     baseDirectory: .next

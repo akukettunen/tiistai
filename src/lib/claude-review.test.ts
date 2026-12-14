@@ -1,5 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { groupWaiting, sectionOf, waitingSince } from "./claude-review";
+import { DEPLOY_FAILED, DEPLOYED } from "./claude";
+import { failedDeploys, groupWaiting, sectionOf, waitingSince } from "./claude-review";
+
+describe("failedDeploys", () => {
+  const m = (ticket_id: string, body: string, created_at: string) => ({ ticket_id, body, created_at });
+  it("a ticket whose latest deploy of a repo failed is listed with that message", () => {
+    const failed = failedDeploys([
+      m("t1", `${DEPLOY_FAILED}web → main: Amplify-ajo 4 päättyi tilaan FAILED.`, "2026-12-15T10:05:00Z"),
+      m("t1", `${DEPLOYED}backend → prod (Amplify, 3 min)`, "2026-12-15T10:06:00Z"),
+      m("t2", `${DEPLOY_FAILED}main: Amplify-ajo 5 päättyi tilaan FAILED.`, "2026-12-15T10:00:00Z"),
+      m("t2", `${DEPLOYED}main (Amplify, 2 min)`, "2026-12-15T10:20:00Z"),
+      m("t3", "Yhdistetty mainiin abc", "2026-12-15T10:00:00Z"),
+    ]);
+    expect([...failed.keys()]).toEqual(["t1"]);
+    expect(failed.get("t1")).toEqual([
+      { body: `${DEPLOY_FAILED}web → main: Amplify-ajo 4 päättyi tilaan FAILED.`, created_at: "2026-12-15T10:05:00Z" },
+    ]);
+  });
+});
 
 describe("sectionOf", () => {
   it("puts questions, reviews and failures in their sections", () => {

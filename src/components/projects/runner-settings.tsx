@@ -226,6 +226,12 @@ function RepoFields({
           onChange={(event) => set("secret_vars", lines(event.target.value))}
         />
       </Field>
+      {text(
+        "deploy_watch",
+        "Julkaisun seuranta (Amplify-sovelluksen tunnus)",
+        "d2z1tjxxgrp5h",
+        "Yhdistämisen jälkeen ajuri seuraa Amplifyn julkaisua ja kertoo tiketissä, onnistuiko se. Tyhjä = ei seurantaa.",
+      )}
     </>
   );
 }

@@ -112,6 +112,8 @@ export type RunnerSettings = {
   preview_sign_in: "off" | "supabase";
   secrets_file: string;
   secret_vars: string[];
+  /** The Amplify app that deploys the base branch; the runner follows the deploy after a merge. "" = not followed. */
+  deploy_watch: string;
   default_model: ClaudeModel;
   default_cost_cap: number;
   /** Empty: `local_folder` is the repo. Otherwise `local_folder` holds these repos, by folder name. */
@@ -130,6 +132,7 @@ export type RepoSettings = Pick<
   | "migration_apply_command"
   | "secrets_file"
   | "secret_vars"
+  | "deploy_watch"
 > & {
   /** The repo's folder name inside the project folder; "" for a single-repo project. */
   name: string;
@@ -152,6 +155,7 @@ export const REPO_DEFAULTS: RepoSettings = {
   migration_apply_command: "",
   secrets_file: "",
   secret_vars: [],
+  deploy_watch: "",
 };
 
 export const RUNNER_DEFAULTS: RunnerSettings = {
@@ -166,6 +170,7 @@ export const RUNNER_DEFAULTS: RunnerSettings = {
   preview_sign_in: "off",
   secrets_file: "",
   secret_vars: [],
+  deploy_watch: "",
   default_model: DEFAULT_MODEL,
   default_cost_cap: DEFAULT_COST_CAP,
   repos: [],
@@ -186,6 +191,7 @@ const repoSchema = z.object({
   migration_apply_command: str(REPO_DEFAULTS.migration_apply_command),
   secrets_file: str(REPO_DEFAULTS.secrets_file),
   secret_vars: strings,
+  deploy_watch: str(REPO_DEFAULTS.deploy_watch),
 });
 
 /** A repo's folder name: one visible path segment. */
@@ -218,6 +224,7 @@ const settingsSchema = z.object({
   preview_sign_in: z.enum(["off", "supabase"]).catch(RUNNER_DEFAULTS.preview_sign_in),
   secrets_file: str(RUNNER_DEFAULTS.secrets_file),
   secret_vars: strings,
+  deploy_watch: str(RUNNER_DEFAULTS.deploy_watch),
   default_model: z.enum(MODEL_IDS).catch(RUNNER_DEFAULTS.default_model),
   default_cost_cap: z.number().positive().catch(RUNNER_DEFAULTS.default_cost_cap),
   repos: reposSchema,
@@ -255,11 +262,18 @@ function singleRepo(s: RunnerSettings): RepoSettings {
     migration_apply_command: s.migration_apply_command,
     secrets_file: s.secrets_file,
     secret_vars: s.secret_vars,
+    deploy_watch: s.deploy_watch,
   };
 }
 
 /** What is wrong with one repo's commands, or null. */
+/** An Amplify app id: letters and digits (it goes to the aws command as an argument). */
+const AMPLIFY_APP_ID = /^[a-z0-9]+$/i;
+
 function repoProblem(s: RepoSettings): string | null {
+  if (s.deploy_watch && !AMPLIFY_APP_ID.test(s.deploy_watch)) {
+    return "Julkaisun seurantaan anna Amplify-sovelluksen tunnus, esim. d2z1tjxxgrp5h.";
+  }
   if (s.preview_command && !s.preview_command.includes("{port}")) {
     return "Esikatselukomennossa pitää olla {port}, esim. npm run dev -- -H 127.0.0.1 -p {port}.";
   }
@@ -279,6 +293,12 @@ function repoProblem(s: RepoSettings): string | null {
 export function parseRunnerSettings(value: unknown): RunnerSettings {
   const input = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   return settingsSchema.parse(input);
+}
+
+/** The settings to store: these, plus any keys already stored that this build does not know (a newer build's). */
+export function runnerForSave(saved: unknown, next: RunnerSettings): Record<string, unknown> {
+  const stored = saved && typeof saved === "object" && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+  return { ...stored, ...next };
 }
 
 /** What is wrong with these settings, in words for the settings dialog; null when they can be saved. */
@@ -367,6 +387,11 @@ export type TicketMessage = {
   report: ClaudeReport | null;
   created_at: string;
 };
+
+/** Runner messages about following a deploy after a merge (the Claude page reads the last two). */
+export const DEPLOY_WATCHING = "Seurataan julkaisua: ";
+export const DEPLOYED = "Julkaistu: ";
+export const DEPLOY_FAILED = "Julkaisu epäonnistui: ";
 
 /** The runner's message after a rejection starts with this; a new run's budget counts from there. */
 export const REJECTED = "Hylätty: ";

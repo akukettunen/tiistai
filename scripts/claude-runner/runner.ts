@@ -10,6 +10,7 @@ import type { ClaudeRequest } from "../../src/lib/claude";
 import { runClaude } from "./claude-cli";
 import { loadConfig } from "./config";
 import { createDb, type TicketJob } from "./db";
+import { Deploys, listAmplifyJobs } from "./deploys";
 import { listFolders } from "./folders";
 import { applyMigrationJob, buildJob, mergeJob, previewJob, rejectJob, type JobDeps } from "./jobs";
 import { Previews } from "./previews";
@@ -41,6 +42,8 @@ export type RunnerHooks = {
   listFolders?: typeof listFolders;
   /** A listing that takes longer is answered with an error (a stuck iCloud or network folder). */
   queryTimeoutMs?: number;
+  /** Merged commits whose deploy is followed; polled every 30 s. */
+  deploys?: { poll: () => Promise<void> };
 };
 
 const QUERY_MAX_AGE_MS = 60_000;
@@ -56,6 +59,7 @@ export class Runner {
   private querying = false;
   private queryTimer: NodeJS.Timeout | null = null;
   private cleanedAt = 0;
+  private deployTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private deps: JobDeps,
@@ -216,6 +220,12 @@ export class Runner {
       this.queryTimer = setTimeout(queries, queryMs);
     };
     void queries();
+    const deploys = this.hooks.deploys;
+    if (deploys) {
+      this.deployTimer = setInterval(() => {
+        void deploys.poll().catch((error) => this.log(`Julkaisun seuranta epäonnistui: ${(error as Error).message}`));
+      }, 30_000);
+    }
     this.beat = setInterval(() => {
       const ids = [...this.active.keys()];
       void this.deps.db.heartbeat(ids).catch(() => {});
@@ -227,6 +237,7 @@ export class Runner {
     if (this.timer) clearTimeout(this.timer);
     if (this.queryTimer) clearTimeout(this.queryTimer);
     if (this.beat) clearInterval(this.beat);
+    if (this.deployTimer) clearInterval(this.deployTimer);
     for (const a of this.active.values()) if (a.kind === "claude") a.controller.abort("shutdown");
     const all = Promise.all([...this.active.values()].map((a) => a.done));
     await Promise.race([all, new Promise((r) => setTimeout(r, waitMs))]);
@@ -279,8 +290,17 @@ async function main() {
     now: () => new Date(),
     selfDir: join(cfg.home, "self"),
   };
+  const deploys = new Deploys({
+    file: join(cfg.home, "deploys.json"),
+    list: listAmplifyJobs,
+    post: (ticketId, body) => db.addMessage(ticketId, "runner", body),
+    now: () => new Date(),
+    log,
+  });
+  deps.deploys = deploys;
   const runner: Runner = new Runner(deps, JOBS, {
     log,
+    deploys,
     selfUpdate: async () => {
       if (!(await selfUpdate(deps.selfDir, log))) return false;
       await runner.stop();

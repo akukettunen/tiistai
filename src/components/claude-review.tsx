@@ -7,12 +7,14 @@ import { ClaudePanel, type RequestClaude } from "@/components/projects/claude-se
 import { docToMarkdown } from "@/lib/claude";
 import { WAITING_STATES, groupWaiting, waitingSince, type WaitingSection } from "@/lib/claude-review";
 import { errorText, type Project, type Ticket } from "@/lib/projects";
+import { fetchFailedDeploys } from "@/lib/deploy-failures";
 import { createClient } from "@/lib/supabase/client";
 
 const POLL_MS = 5000;
 
 type WaitingProject = Pick<Project, "id" | "key" | "name" | "color" | "logo" | "runner">;
 type Waiting = Ticket & { project: WaitingProject; since: string };
+type FailedDeploy = Ticket & { project: WaitingProject; failures: { body: string; created_at: string }[] };
 
 const SECTIONS: { id: WaitingSection; title: string; hint: string }[] = [
   { id: "questions", title: "Kysymykset", hint: "Claude tarvitsee vastauksen, hyväksynnän tai korjauspyynnön." },
@@ -39,6 +41,7 @@ function descriptionText(ticket: Ticket): string {
 export function ClaudeReview() {
   const supabase = useMemo(() => createClient(), []);
   const [items, setItems] = useState<Waiting[] | null>(null);
+  const [deploys, setDeploys] = useState<FailedDeploy[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -66,6 +69,20 @@ export function ClaudeReview() {
         if (!last.has(m.ticket_id)) last.set(m.ticket_id, m.created_at);
       }
     }
+    const deployResult = await fetchFailedDeploys(supabase);
+    let failedTickets: FailedDeploy[] = [];
+    if (deployResult.failed.size > 0) {
+      const found = await supabase
+        .from("tickets")
+        .select("*, project:projects(id, key, name, color, logo, runner)")
+        .in("id", [...deployResult.failed.keys()]);
+      failedTickets = ((found.data ?? []) as (Ticket & { project: WaitingProject })[]).map((t) => ({
+        ...t,
+        tag_ids: [],
+        failures: deployResult.failed.get(t.id) ?? [],
+      }));
+    }
+    setDeploys(failedTickets);
     setError(null);
     setNow(Date.now());
     setItems(rows.map((r) => ({ ...r, tag_ids: [], since: waitingSince(r, last.get(r.id)) })));
@@ -101,7 +118,7 @@ export function ClaudeReview() {
   );
 
   const groups = useMemo(() => groupWaiting(items ?? []), [items]);
-  const total = groups.questions.length + groups.review.length + groups.failed.length;
+  const total = groups.questions.length + groups.review.length + groups.failed.length + deploys.length;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#f7f7fb] text-[#29283a]">
@@ -117,6 +134,21 @@ export function ClaudeReview() {
           <p className="rounded-xl border border-[#e4e3eb] bg-white p-6 text-sm text-[#6e6c7d]">
             Ei odottavia — Claude ei tarvitse sinulta mitään.
           </p>
+        )}
+        {deploys.length > 0 && (
+          <section aria-label="Julkaisu epäonnistui" className="mb-8">
+            <h2 className="text-sm font-semibold text-[#c62f3a]">
+              Julkaisu epäonnistui <span className="text-[#8b8998]">({deploys.length})</span>
+            </h2>
+            <p className="mb-3 text-xs text-[#6e6c7d]">
+              Koodi on yhdistetty, mutta tuotantoon julkaisu ei onnistunut. Katso Amplifyn loki.
+            </p>
+            <div className="space-y-4">
+              {deploys.map((ticket) => (
+                <DeployCard key={ticket.id} ticket={ticket} now={now} />
+              ))}
+            </div>
+          </section>
         )}
         {SECTIONS.map(({ id, title, hint }) =>
           groups[id].length === 0 ? null : (
@@ -170,6 +202,48 @@ function WaitingCard({ ticket, now, requestClaude }: { ticket: Waiting; now: num
         </details>
       )}
       <ClaudePanel ticket={ticket} project={project} requestClaude={requestClaude} />
+    </article>
+  );
+}
+
+/** Text with its web links clickable. */
+function Linked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(https:\/\/\S+)/).map((part, i) =>
+        part.startsWith("https://") ? (
+          <a key={i} href={part} target="_blank" rel="noreferrer" className="text-[#6c63ff] underline">
+            {part}
+          </a>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+function DeployCard({ ticket, now }: { ticket: FailedDeploy; now: number }) {
+  const { project } = ticket;
+  const key = `${project.key}-${ticket.number}`;
+  return (
+    <article aria-label={`${key} ${ticket.title}`} className="rounded-xl border border-[#f3c4c8] bg-white px-5 py-4">
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-[#4a4858]">{project.name}</span>
+        <Link
+          href={`/projects/${project.key}?tab=tickets&ticket=${key}`}
+          className="flex min-w-0 items-baseline gap-2 text-[15px] font-semibold text-[#29283a] hover:text-[#6c63ff]"
+        >
+          <span className="font-mono text-xs text-[#8b8998]">{key}</span>
+          <span className="truncate">{ticket.title}</span>
+        </Link>
+        <span className="ml-auto text-xs text-[#8b8998]">{ago(ticket.failures.at(-1)!.created_at, now)}</span>
+      </header>
+      {ticket.failures.map((f) => (
+        <p key={f.created_at} className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-[#fdecee] p-3 text-sm text-[#4a4858]">
+          <Linked text={f.body} />
+        </p>
+      ))}
     </article>
   );
 }
