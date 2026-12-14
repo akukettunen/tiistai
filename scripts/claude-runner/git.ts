@@ -1,0 +1,91 @@
+/**
+ * Git for the runner. Every ticket gets its own worktree added from the
+ * developer's folder; nothing here checks out, resets or stashes anything in
+ * that folder itself. Commands run through execFile, never a shell string.
+ */
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+export async function git(cwd: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run("git", args, { cwd, maxBuffer: 32 * 1024 * 1024 });
+  return stdout.trim();
+}
+
+async function gitOk(cwd: string, ...args: string[]): Promise<{ ok: boolean; output: string }> {
+  try {
+    const { stdout, stderr } = await run("git", args, { cwd, maxBuffer: 32 * 1024 * 1024 });
+    return { ok: true, output: `${stdout}${stderr}`.trim() };
+  } catch (error) {
+    const e = error as { stdout?: string; stderr?: string; message: string };
+    return { ok: false, output: `${e.stdout ?? ""}${e.stderr ?? ""}`.trim() || e.message };
+  }
+}
+
+async function branchExists(source: string, branch: string): Promise<boolean> {
+  return (await gitOk(source, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)).ok;
+}
+
+/** A worktree at `path` on `branch`, cut from the latest origin/<base> when the branch is new. */
+export async function ensureWorktree(source: string, path: string, branch: string, base: string): Promise<void> {
+  if (existsSync(path)) {
+    const current = await git(path, "branch", "--show-current");
+    if (current !== branch) throw new Error(`Worktree ${path} is on ${current}, expected ${branch}`);
+    return;
+  }
+  await git(source, "fetch", "--quiet", "origin", base);
+  if (await branchExists(source, branch)) {
+    await git(source, "worktree", "add", "--quiet", path, branch);
+  } else {
+    await git(source, "worktree", "add", "--quiet", "-b", branch, path, `origin/${base}`);
+  }
+}
+
+/** Removes the worktree (with its untracked files) and the local branch. */
+export async function removeWorktree(source: string, path: string, branch: string): Promise<void> {
+  if (existsSync(path)) await gitOk(source, "worktree", "remove", "--force", path);
+  await gitOk(source, "worktree", "prune");
+  if (await branchExists(source, branch)) await git(source, "branch", "-D", branch);
+}
+
+/** Files under `folder` this branch adds compared with origin/<base>. */
+export async function newMigrationFiles(worktree: string, base: string, folder: string): Promise<string[]> {
+  const out = await git(worktree, "diff", "--name-only", "--diff-filter=A", `origin/${base}...HEAD`, "--", folder);
+  return out ? out.split("\n").sort() : [];
+}
+
+export async function hasCommitsAhead(worktree: string, base: string): Promise<boolean> {
+  return Number(await git(worktree, "rev-list", "--count", `origin/${base}..HEAD`)) > 0;
+}
+
+/** Rebases the branch on fresh origin/<base>; on a conflict aborts and says which files. */
+export async function rebaseOnBase(
+  worktree: string,
+  base: string,
+): Promise<{ ok: true } | { ok: false; conflict: string }> {
+  await git(worktree, "fetch", "--quiet", "origin", base);
+  const rebased = await gitOk(
+    worktree,
+    "-c",
+    "user.name=Claude",
+    "-c",
+    "user.email=noreply@anthropic.com",
+    "rebase",
+    `origin/${base}`,
+  );
+  if (rebased.ok) return { ok: true };
+  const files = (await gitOk(worktree, "diff", "--name-only", "--diff-filter=U")).output;
+  await gitOk(worktree, "rebase", "--abort");
+  return { ok: false, conflict: files ? `Ristiriita: ${files.split("\n").join(", ")}` : rebased.output };
+}
+
+/** Pushes HEAD to origin/<base> as a fast-forward. Never forces. */
+export async function pushToBase(worktree: string, base: string): Promise<{ ok: boolean; output: string }> {
+  return gitOk(worktree, "push", "origin", `HEAD:refs/heads/${base}`);
+}
+
+export async function headSha(worktree: string): Promise<string> {
+  return git(worktree, "rev-parse", "--short", "HEAD");
+}
