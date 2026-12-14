@@ -42,6 +42,13 @@ import {
 } from "@/lib/projects";
 import { DEFAULT_AREAS, PHASE_TONE, TONES, milestoneDateTone } from "@/lib/project-colors";
 import { createClient } from "@/lib/supabase/client";
+import {
+  CLAUDE_TICKET_FIELDS,
+  isClaudeBusy,
+  mergeClaudeFields,
+  type ClaudeModel,
+  type ClaudeRequest,
+} from "@/lib/claude";
 import { FeaturePanel } from "./feature-panel";
 import { GuideButton, useGuide } from "./guide-card";
 import { MilestonePanel } from "./milestone-panel";
@@ -87,6 +94,14 @@ export type ProjectContextValue = {
   /** Opens the new-ticket dialog, preset to where it was opened from. */
   newTicket(preset: NewTicketPreset): void;
   updateTicket(id: string, patch: Partial<Omit<Ticket, "tag_ids">>): Promise<void>;
+  /** Asks the runner to do something with the ticket (request_claude); false when refused. */
+  requestClaude(
+    ticketId: string,
+    kind: ClaudeRequest,
+    opts?: { body?: string; model?: ClaudeModel; costCap?: number },
+  ): Promise<boolean>;
+  /** Re-reads the fields the runner writes. */
+  syncClaude(): Promise<void>;
   deleteTicket(id: string): Promise<void>;
   setTicketTags(id: string, tagIds: string[]): Promise<void>;
   createTag(name: string, options?: { color?: string; kind?: TagKind }): Promise<Tag | null>;
@@ -742,7 +757,49 @@ export function ProjectWorkspace({
       await updateMilestone(id, { shipped_at: null });
     }
 
+    /** Re-reads what the runner writes (claude_*, status, branch) and merges only those fields. */
+    async function syncClaude() {
+      const projectId = state.current.project.id;
+      try {
+        type Row = Pick<Ticket, "id" | (typeof CLAUDE_TICKET_FIELDS)[number]>;
+        const rows = await fetchAllRows<Row>((from, to) =>
+          supabase
+            .from("tickets")
+            .select(["id", ...CLAUDE_TICKET_FIELDS].join(", "))
+            .eq("project_id", projectId)
+            .order("id")
+            .range(from, to)
+            .returns<Row[]>(),
+        );
+        setTickets((list) => mergeClaudeFields(list, rows));
+      } catch {
+        // The next poll tries again.
+      }
+    }
+
+    async function requestClaude(
+      ticketId: string,
+      kind: ClaudeRequest,
+      opts: { body?: string; model?: ClaudeModel; costCap?: number } = {},
+    ) {
+      const { error } = await supabase.rpc("request_claude", {
+        p_ticket: ticketId,
+        p_kind: kind,
+        p_body: opts.body ?? null,
+        p_model: opts.model ?? null,
+        p_cost_cap: opts.costCap ?? null,
+      });
+      if (error) {
+        notify(errorText(error.message));
+        return false;
+      }
+      await syncClaude();
+      return true;
+    }
+
     return {
+      syncClaude,
+      requestClaude,
       createMilestone,
       updateMilestone,
       deleteMilestone,
@@ -763,6 +820,17 @@ export function ProjectWorkspace({
       addDefaultAreas,
     };
   }, [supabase, userId, notify]);
+
+  // While Claude works on a ticket, re-read its state every few seconds; otherwise now and then.
+  const claudeBusy = tickets.some(isClaudeBusy);
+  const { syncClaude } = actions;
+  useEffect(() => {
+    const ms = claudeBusy ? 4000 : 30000;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void syncClaude();
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [claudeBusy, syncClaude]);
 
   const value: ProjectContextValue = {
     project,

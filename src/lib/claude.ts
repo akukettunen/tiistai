@@ -5,7 +5,7 @@
  * See docs/superpowers/specs/2026-12-14-claude-ticket-runner-design.md.
  */
 import { z } from "zod";
-import type { RichText, TicketStatus } from "./projects";
+import type { RichText, Ticket, TicketStatus } from "./projects";
 
 // ---------------------------------------------------------------------------
 // Models
@@ -186,6 +186,96 @@ export function usageTotals(runs: RunUsage[]): RunUsage & { runs: number; tokens
 export function usagePill(t: { tokens: number; cost_usd: number }): string {
   const tokens = t.tokens >= 1000 ? `${Math.round(t.tokens / 1000)}k` : String(t.tokens);
   return `${tokens} tokenia · ≈ $${t.cost_usd.toFixed(2)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Rows the runner writes
+// ---------------------------------------------------------------------------
+
+export type ClaudeCheck = { command: string; ok: boolean; output_tail: string };
+
+/** What a Claude message carries besides its body (ticket_messages.report). */
+export type ClaudeReport = {
+  brief: string;
+  problems: string[];
+  how_to_test: string[];
+  screenshots: { path: string; caption: string }[];
+  checks: ClaudeCheck[];
+  migration_sql: string | null;
+  destructive: string[];
+  question: string | null;
+  preview_path: string;
+};
+
+export type TicketRun = RunUsage & {
+  id: string;
+  ticket_id: string;
+  kind: "build" | "followup" | "merge";
+  model: string;
+  state: "running" | "succeeded" | "failed" | "cancelled";
+  started_at: string;
+  ended_at: string | null;
+  error: string;
+};
+
+export type TicketMessage = {
+  id: string;
+  ticket_id: string;
+  author: "developer" | "claude" | "runner";
+  body: string;
+  report: ClaudeReport | null;
+  created_at: string;
+};
+
+/** Ticket fields the runner (or its triggers) change; re-read while Claude works. */
+export const CLAUDE_TICKET_FIELDS = [
+  "claude_state",
+  "claude_input_kind",
+  "claude_request",
+  "claude_model",
+  "claude_cost_cap",
+  "claude_paused_until",
+  "claude_error",
+  "preview_port",
+  "preview_requested_at",
+  "status",
+  "completed_at",
+  "branch",
+] as const satisfies readonly (keyof Ticket)[];
+
+type ClaudeFields = Pick<Ticket, "id" | (typeof CLAUDE_TICKET_FIELDS)[number]>;
+
+/** The Claude columns of a ticket Claude has never touched (the database defaults). */
+export const NO_CLAUDE = {
+  claude_state: null,
+  claude_input_kind: null,
+  claude_request: null,
+  claude_model: null,
+  claude_cost_cap: null,
+  claude_paused_until: null,
+  claude_error: "",
+  preview_port: null,
+  preview_requested_at: null,
+} as const satisfies Partial<Ticket>;
+
+/** The tickets with fresh Claude fields; the same array when nothing changed, so React skips a render. */
+export function mergeClaudeFields(tickets: Ticket[], fresh: ClaudeFields[]): Ticket[] {
+  const byId = new Map(fresh.map((row) => [row.id, row]));
+  let changed = false;
+  const next = tickets.map((ticket) => {
+    const row = byId.get(ticket.id);
+    if (!row || CLAUDE_TICKET_FIELDS.every((field) => ticket[field] === row[field])) return ticket;
+    changed = true;
+    const patch: Partial<Ticket> = {};
+    for (const field of CLAUDE_TICKET_FIELDS) (patch as Record<string, unknown>)[field] = row[field];
+    return { ...ticket, ...patch };
+  });
+  return changed ? next : tickets;
+}
+
+/** Claude is busy with this ticket, so its state should be re-read often. */
+export function isClaudeBusy(t: Pick<Ticket, "claude_state" | "claude_request">): boolean {
+  return t.claude_request !== null || t.claude_state === "queued" || t.claude_state === "running" || t.claude_state === "merging";
 }
 
 // ---------------------------------------------------------------------------

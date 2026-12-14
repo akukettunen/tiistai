@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NO_CLAUDE } from "./claude";
 import {
   BOARD_STATUSES,
   EMPTY_FILTERS,
@@ -46,6 +47,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     id: `t${seq}`,
     owner_id: "o",
     project_id: "p",
+    ...NO_CLAUDE,
     number: seq,
     title: `Ticket ${seq}`,
     description: { type: "doc", content: [] },

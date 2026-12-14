@@ -4,11 +4,13 @@ import {
   allowedRequests,
   branchName,
   docToMarkdown,
+  mergeClaudeFields,
   parseRunnerSettings,
   statusForClaudeState,
   usagePill,
   usageTotals,
 } from "./claude";
+import type { Ticket } from "./projects";
 
 describe("claude states", () => {
   it("maps claude states to ticket statuses", () => {
@@ -78,6 +80,39 @@ describe("branch names", () => {
   it("makes branch names", () => {
     expect(branchName("TII-42", "Lisää ääkköset & muuta!")).toBe("claude/TII-42-lisaa-aakkoset-muuta");
     expect(branchName("TII-1", "x".repeat(200)).length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("mergeClaudeFields", () => {
+  const base = {
+    id: "t1",
+    title: "Muokattu paikallisesti",
+    status: "todo",
+    completed_at: null,
+    branch: "",
+    claude_state: null,
+    claude_input_kind: null,
+    claude_request: null,
+    claude_model: null,
+    claude_cost_cap: null,
+    claude_paused_until: null,
+    claude_error: "",
+    preview_port: null,
+    preview_requested_at: null,
+  } as unknown as Ticket;
+
+  it("merges only claude fields", () => {
+    const fresh = { ...base, title: "Vanha otsikko", claude_state: "running", status: "in_progress", branch: "claude/X-1-a" };
+    const [merged] = mergeClaudeFields([base], [fresh as unknown as Ticket]);
+    expect(merged.title).toBe("Muokattu paikallisesti");
+    expect(merged.claude_state).toBe("running");
+    expect(merged.status).toBe("in_progress");
+    expect(merged.branch).toBe("claude/X-1-a");
+  });
+
+  it("returns the same array when nothing changed", () => {
+    const list = [base];
+    expect(mergeClaudeFields(list, [{ ...base, title: "x" } as Ticket])).toBe(list);
   });
 });
 

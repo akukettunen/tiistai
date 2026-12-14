@@ -13,6 +13,8 @@
 // - milestone_added_at and started_at are set by triggers
 // - shipping goes through the ship_milestone function
 
+import type { ClaudeInputKind, ClaudeModel, ClaudeRequest, ClaudeState } from "./claude";
+
 export type ProjectPhase = "idea" | "building" | "live" | "on_hold";
 export type FeatureStage = "idea" | "shaped" | "planned" | "building" | "shipped";
 export type FeatureScope = "must" | "nice";
@@ -44,6 +46,8 @@ export type Project = {
   repo_url: string;
   phase: ProjectPhase;
   release_checklist: string[];
+  /** Claude runner settings; read through parseRunnerSettings. */
+  runner: unknown;
   next_ticket_number: number;
   position: number;
   archived_at: string | null;
@@ -124,6 +128,16 @@ export type Ticket = {
   position: number;
   created_at: string;
   updated_at: string;
+  /** Claude runner fields; the app changes them only through request_claude (see src/lib/claude.ts). */
+  claude_state: ClaudeState | null;
+  claude_input_kind: ClaudeInputKind | null;
+  claude_request: ClaudeRequest | null;
+  claude_model: ClaudeModel | null;
+  claude_cost_cap: number | null;
+  claude_paused_until: string | null;
+  claude_error: string;
+  preview_port: number | null;
+  preview_requested_at: string | null;
   /** From ticket_tags; not a column. */
   tag_ids: string[];
 };
