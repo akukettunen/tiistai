@@ -16,6 +16,7 @@ import {
   type TicketMessage,
 } from "../../src/lib/claude";
 import type { ChecklistItem, RichText, Ticket } from "../../src/lib/projects";
+import type { FolderListing } from "../../src/lib/folders";
 import { TICKET_IMAGE_BUCKET } from "../../src/lib/ticket-images";
 import type { RunnerConfig } from "./config";
 
@@ -89,6 +90,10 @@ export type Db = {
   ownerEmail(): Promise<string>;
   /** No preview survives a runner restart: forget every stored port. */
   clearPreviewPorts(): Promise<void>;
+  /** The owner's unanswered folder-picker queries asked since `since`. */
+  pendingQueries(since: Date): Promise<{ id: string; path: string }[]>;
+  answerQuery(id: string, answer: { result: FolderListing } | { error: string }): Promise<void>;
+  deleteOldQueries(before: Date): Promise<void>;
 };
 
 function check<T>(result: { data: T; error: { message: string } | null }): T {
@@ -245,6 +250,35 @@ export function createDb(cfg: RunnerConfig): Db {
       const { data, error } = await sb.auth.admin.getUserById(owner);
       if (error || !data.user?.email) throw new Error("Omistajan sähköpostia ei löydy");
       return data.user.email;
+    },
+
+    async pendingQueries(since) {
+      const rows = check(
+        await sb
+          .from("runner_queries")
+          .select("id, path")
+          .eq("owner_id", owner)
+          .eq("kind", "list_dir")
+          .is("answered_at", null)
+          .gte("created_at", since.toISOString())
+          .order("created_at"),
+      );
+      return (rows ?? []) as { id: string; path: string }[];
+    },
+
+    async answerQuery(id, answer) {
+      const patch = "result" in answer ? { result: answer.result, error: null } : { result: null, error: answer.error };
+      check(
+        await sb
+          .from("runner_queries")
+          .update({ ...patch, answered_at: new Date().toISOString() })
+          .eq("id", id)
+          .eq("owner_id", owner),
+      );
+    },
+
+    async deleteOldQueries(before) {
+      check(await sb.from("runner_queries").delete().eq("owner_id", owner).lt("created_at", before.toISOString()));
     },
   };
 }

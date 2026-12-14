@@ -1,9 +1,12 @@
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ClaudeRequest } from "../../src/lib/claude";
 import type { Db, TicketJob, TicketPatch } from "./db";
 import type { JobDeps } from "./jobs";
 import { Previews } from "./previews";
-import { Runner, type Jobs } from "./runner";
+import { Runner, type Jobs, type RunnerHooks } from "./runner";
 
 type Pending = { id: string; request: ClaudeRequest; paused_until?: string | null };
 
@@ -175,5 +178,74 @@ describe("Runner", () => {
     expect(t.started[0].signal?.reason).toBe("shutdown");
     t.started[0].done();
     await stopping;
+  });
+});
+
+describe("Runner folder queries", () => {
+  function querySetup(queries: { id: string; path: string }[], listFolders?: RunnerHooks["listFolders"]) {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "runner-q-")));
+    mkdirSync(join(home, "proj"));
+    const clock = new Date(2026, 11, 15, 10, 0);
+    const answers = new Map<string, unknown>();
+    const asked: Date[] = [];
+    const deleted: Date[] = [];
+    const db = {
+      async pendingQueries(since: Date) {
+        asked.push(since);
+        return queries.filter((q) => !answers.has(q.id));
+      },
+      async answerQuery(id: string, answer: unknown) {
+        answers.set(id, answer);
+      },
+      async deleteOldQueries(before: Date) {
+        deleted.push(before);
+      },
+    } as unknown as Db;
+    const deps = { db, now: () => clock } as unknown as JobDeps;
+    const runner = new Runner(deps, {} as Jobs, { foldersHome: home, listFolders });
+    return { runner, home, answers, asked, deleted, clock };
+  }
+
+  it("answers a pending folder query with the listing", async () => {
+    const t = querySetup([{ id: "q1", path: "" }]);
+    await t.runner.answerQueries();
+    expect(t.answers.get("q1")).toMatchObject({ result: { path: t.home, folders: [{ name: "proj" }] } });
+  });
+
+  it("answers with the error when listing fails", async () => {
+    const t = querySetup([{ id: "q1", path: "/" }]);
+    await t.runner.answerQueries();
+    expect(t.answers.get("q1")).toEqual({ error: "Kansio ei ole kotikansiossa" });
+  });
+
+  it("asks only for queries from the last minute", async () => {
+    const t = querySetup([]);
+    await t.runner.answerQueries();
+    expect(t.asked[0].getTime()).toBe(t.clock.getTime() - 60_000);
+  });
+
+  it("does not start a new query pass while one is running", async () => {
+    let release = () => {};
+    const calls: string[] = [];
+    const slow: RunnerHooks["listFolders"] = (_home, path) => {
+      calls.push(path);
+      return new Promise((r) => (release = () => r({ path, parent: null, folders: [] })));
+    };
+    const t = querySetup([{ id: "q1", path: "" }], slow);
+    const first = t.runner.answerQueries();
+    await new Promise((r) => setTimeout(r, 0));
+    await t.runner.answerQueries();
+    expect(calls).toHaveLength(1);
+    release();
+    await first;
+    expect(t.answers.has("q1")).toBe(true);
+  });
+
+  it("deletes queries older than an hour, at most once a minute", async () => {
+    const t = querySetup([]);
+    await t.runner.answerQueries();
+    await t.runner.answerQueries();
+    expect(t.deleted).toHaveLength(1);
+    expect(t.deleted[0].getTime()).toBe(t.clock.getTime() - 3_600_000);
   });
 });

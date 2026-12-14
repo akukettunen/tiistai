@@ -125,6 +125,9 @@ function fakeDb(settings: () => RunnerSettings) {
     failOpenRuns: async () => {},
     ownerEmail: async () => "dev@example.com",
     clearPreviewPorts: async () => {},
+    pendingQueries: async () => [],
+    answerQuery: async () => {},
+    deleteOldQueries: async () => {},
   };
 
   const developerSays = (ticketId: string, body: string) =>

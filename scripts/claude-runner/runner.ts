@@ -3,12 +3,14 @@
  * requests on tickets and runs them. `npm run runner` or install.sh.
  */
 import { execFile } from "node:child_process";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ClaudeRequest } from "../../src/lib/claude";
 import { runClaude } from "./claude-cli";
 import { loadConfig } from "./config";
 import { createDb, type TicketJob } from "./db";
+import { listFolders } from "./folders";
 import { applyMigrationJob, buildJob, mergeJob, previewJob, rejectJob, type JobDeps } from "./jobs";
 import { Previews } from "./previews";
 
@@ -34,7 +36,13 @@ export type RunnerHooks = {
   /** Called when idle after a merge; resolves true when the runner should exit to restart on new code. */
   selfUpdate?: () => Promise<boolean>;
   log?: (line: string) => void;
+  /** The folder picker browses under this folder; default the user's home. */
+  foldersHome?: string;
+  listFolders?: typeof listFolders;
 };
+
+const QUERY_MAX_AGE_MS = 60_000;
+const QUERY_KEEP_MS = 3_600_000;
 
 export class Runner {
   private active = new Map<string, Active>();
@@ -43,6 +51,9 @@ export class Runner {
   private timer: NodeJS.Timeout | null = null;
   private beat: NodeJS.Timeout | null = null;
   private ticking = false;
+  private querying = false;
+  private queryTimer: NodeJS.Timeout | null = null;
+  private cleanedAt = 0;
 
   constructor(
     private deps: JobDeps,
@@ -150,7 +161,32 @@ export class Runner {
     }
   }
 
-  start(intervalMs = 3000) {
+  /** Answers the app's folder-picker queries; one pass at a time. */
+  async answerQueries(): Promise<void> {
+    if (this.querying) return;
+    this.querying = true;
+    try {
+      const { db, now } = this.deps;
+      const at = now().getTime();
+      if (at - this.cleanedAt >= QUERY_MAX_AGE_MS) {
+        this.cleanedAt = at;
+        await db.deleteOldQueries(new Date(at - QUERY_KEEP_MS));
+      }
+      const list = this.hooks.listFolders ?? listFolders;
+      const home = this.hooks.foldersHome ?? homedir();
+      for (const query of await db.pendingQueries(new Date(at - QUERY_MAX_AGE_MS))) {
+        try {
+          await db.answerQuery(query.id, { result: await list(home, query.path) });
+        } catch (error) {
+          await db.answerQuery(query.id, { error: (error as Error).message });
+        }
+      }
+    } finally {
+      this.querying = false;
+    }
+  }
+
+  start(intervalMs = 3000, queryMs = 1000) {
     const loop = async () => {
       try {
         await this.tick();
@@ -160,6 +196,15 @@ export class Runner {
       this.timer = setTimeout(loop, intervalMs);
     };
     void loop();
+    const queries = async () => {
+      try {
+        await this.answerQueries();
+      } catch (error) {
+        this.log(`Kansiokysely epäonnistui: ${(error as Error).message}`);
+      }
+      this.queryTimer = setTimeout(queries, queryMs);
+    };
+    void queries();
     this.beat = setInterval(() => {
       const ids = [...this.active.keys()];
       void this.deps.db.heartbeat(ids).catch(() => {});
@@ -169,6 +214,7 @@ export class Runner {
   /** Stops polling, aborts Claude runs as a shutdown (they requeue), stops previews. */
   async stop(waitMs = 20_000): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
+    if (this.queryTimer) clearTimeout(this.queryTimer);
     if (this.beat) clearInterval(this.beat);
     for (const a of this.active.values()) if (a.kind === "claude") a.controller.abort("shutdown");
     const all = Promise.all([...this.active.values()].map((a) => a.done));
