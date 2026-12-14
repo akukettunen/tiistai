@@ -152,12 +152,14 @@ function RepoRow({ repo, onChange }: { repo: RepoSettings; onChange: (next: Repo
           <span className="truncate font-mono text-[13px]">{repo.name}/</span>
         </label>
         <span className="text-xs text-[#8b8998]">→</span>
-        <input
-          aria-label={`${repo.name}: julkaisuhaara`}
-          className={`${inputClass} h-8 w-28 font-mono text-[12px]`}
-          value={repo.base_branch}
-          onChange={(event) => onChange({ ...repo, base_branch: event.target.value })}
-        />
+        <div className="w-32 shrink-0">
+          <input
+            aria-label={`${repo.name}: julkaisuhaara`}
+            className={`${inputClass} h-8 font-mono text-[12px]`}
+            value={repo.base_branch}
+            onChange={(event) => onChange({ ...repo, base_branch: event.target.value })}
+          />
+        </div>
       </div>
       {repo.enabled && (
         <details className="mt-2">
