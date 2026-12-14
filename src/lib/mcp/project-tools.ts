@@ -5,6 +5,7 @@ import { db, fetchAll, isoDate, owned, uuid } from "@/lib/mcp/common";
 import {
   applyChecklistTicks,
   describeChecklist,
+  describeClaude,
   describeTicketTags,
   nextTicketTagIds,
   parseProjectRef,
@@ -15,6 +16,7 @@ import {
   toRichText,
 } from "@/lib/mcp/project-helpers";
 import { weekStart } from "@/lib/planning";
+import { CLAUDE_MODELS, type ClaudeModel, type RunUsage } from "@/lib/claude";
 import {
   effectiveMilestoneId,
   isValidProjectKey,
@@ -157,7 +159,7 @@ async function loadTicketTags(ownerId: string, ticketIds: string[]): Promise<Map
   return map;
 }
 
-function describeTicket(ticket: TicketRow, ctx: ProjectContext, tagIds: string[]) {
+function describeTicket(ticket: TicketRow, ctx: ProjectContext, tagIds: string[], runs: RunUsage[] | null = null) {
   const project = ctx.projects.get(ticket.project_id);
   const feature = ticket.feature_id ? ctx.features.get(ticket.feature_id) : undefined;
   const milestoneId = effectiveMilestoneId(ticket, [...ctx.features.values()]);
@@ -185,13 +187,36 @@ function describeTicket(ticket: TicketRow, ctx: ProjectContext, tagIds: string[]
     completed_at: ticket.completed_at,
     created_at: ticket.created_at,
     updated_at: ticket.updated_at,
+    claude: describeClaude(ticket, runs),
   };
 }
 
 async function describeOne(ownerId: string, ticket: TicketRow, withDescription: boolean) {
-  const [ctx, tags] = await Promise.all([loadProjectContext(ownerId), loadTicketTags(ownerId, [ticket.id])]);
-  const described = describeTicket(ticket, ctx, tags.get(ticket.id) ?? []);
-  return withDescription ? { ...described, description: ticket.description } : described;
+  const [ctx, tags, runs, messages] = await Promise.all([
+    loadProjectContext(ownerId),
+    loadTicketTags(ownerId, [ticket.id]),
+    db()
+      .from("ticket_runs")
+      .select("input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd")
+      .eq("owner_id", ownerId)
+      .eq("ticket_id", ticket.id),
+    // The last ten messages with Claude, oldest first.
+    db()
+      .from("ticket_messages")
+      .select("author, body, report, created_at")
+      .eq("owner_id", ownerId)
+      .eq("ticket_id", ticket.id)
+      .order("created_at", { ascending: false })
+      .limit(10),
+  ]);
+  throwDb(runs.error);
+  throwDb(messages.error);
+  const described = describeTicket(ticket, ctx, tags.get(ticket.id) ?? [], (runs.data ?? []) as RunUsage[]);
+  const withThread =
+    described.claude && messages.data?.length
+      ? { ...described, claude: { ...described.claude, messages: [...messages.data].reverse() } }
+      : described;
+  return withDescription ? { ...withThread, description: ticket.description } : withThread;
 }
 
 function describeMilestone(milestone: Milestone, ctx: ProjectContext, tickets: TicketRow[]) {
@@ -770,6 +795,36 @@ export function registerProjectTools(server: McpServer, ownerId: string) {
       annotations: READ,
     },
     async ({ ticket: ref }) => ok(await describeOne(ownerId, await resolveTicket(ownerId, ref), true)),
+  );
+
+  server.registerTool(
+    "hand_to_claude",
+    {
+      title: "Hand a ticket to Claude",
+      description:
+        "Mark a ticket ready for the Claude runner on the developer's Mac. The runner builds it on its own branch and reports back in the ticket; the developer reviews and merges it in Tiistai. Also used to reply to Claude on a ticket it already worked on (message). The project needs a local folder in its Claude settings. model defaults to the ticket's or the project's; cost_cap (estimated USD over all the ticket's runs) defaults likewise.",
+      inputSchema: z
+        .object({
+          ticket: ticketRef,
+          model: z.enum(CLAUDE_MODELS.map((m) => m.id) as [ClaudeModel, ...ClaudeModel[]]).optional(),
+          cost_cap: z.number().positive().max(1000).optional(),
+          message: z.string().max(10_000).optional().describe("Instructions or a reply for Claude"),
+        })
+        .strict(),
+      annotations: CREATE,
+    },
+    async (input) => {
+      const ticket = await resolveTicket(ownerId, input.ticket);
+      const { error } = await db().rpc("request_claude", {
+        p_ticket: ticket.id,
+        p_kind: "run",
+        p_body: input.message ?? null,
+        p_model: input.model ?? null,
+        p_cost_cap: input.cost_cap ?? null,
+      });
+      if (error) return fail(error.message);
+      return ok(await describeOne(ownerId, await resolveTicket(ownerId, ticket.id), false));
+    },
   );
 
   server.registerTool(

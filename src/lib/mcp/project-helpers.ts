@@ -1,5 +1,6 @@
 // Input shaping for the project MCP tools. Pure: no database, no server imports.
 
+import { usageTotals, type RunUsage } from "@/lib/claude";
 import { weekStart } from "@/lib/planning";
 import {
   checklistItems,
@@ -9,6 +10,7 @@ import {
   type ChecklistItem,
   type RichText,
   type TagKind,
+  type Ticket,
 } from "@/lib/projects";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -204,4 +206,28 @@ export function planValues(
     values.planned_day = null;
   }
   return values;
+}
+
+/**
+ * A ticket's Claude runner state for the MCP tools; null when Claude has never
+ * had the ticket. `runs` null = not loaded, so usage is left out.
+ */
+export function describeClaude(
+  ticket: Pick<Ticket, "claude_state" | "claude_input_kind" | "claude_model" | "claude_cost_cap" | "claude_paused_until">,
+  runs: RunUsage[] | null,
+) {
+  if (ticket.claude_state === null) return null;
+  const described = {
+    state: ticket.claude_state,
+    input_kind: ticket.claude_input_kind,
+    model: ticket.claude_model,
+    cost_cap: ticket.claude_cost_cap === null ? null : Number(ticket.claude_cost_cap),
+    paused_until: ticket.claude_paused_until,
+  };
+  if (!runs) return described;
+  const totals = usageTotals(runs);
+  return {
+    ...described,
+    usage: { runs: totals.runs, tokens: totals.tokens, cost_usd: Math.round(totals.cost_usd * 100) / 100 },
+  };
 }
