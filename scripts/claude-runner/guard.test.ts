@@ -1,0 +1,52 @@
+import { homedir } from "node:os";
+import { describe, expect, it } from "vitest";
+import { guardDecision } from "./guard";
+
+const ctx = {
+  worktree: "/Users/a/.tiistai-runner/worktrees/SUP/SUP-42",
+  forbiddenPaths: ["/Users/a/koodi/superporssi", "/Users/a/.tiistai-runner/config.env", `${homedir()}/.tiistai-runner/config.env`],
+  applyCommand: 'psql "$DATABASE_URL" -f {file}',
+};
+
+const bash = (command: string) => guardDecision("Bash", { command }, ctx);
+
+describe("guardDecision", () => {
+  it("blocks pushing and touching the base branch", () => {
+    for (const command of [
+      "git push",
+      "git push origin x",
+      "cd sub && git push -f",
+      "git checkout main",
+      "git switch main",
+      "git branch -f main HEAD",
+      "git -C /other status",
+      "git rebase -i HEAD~2",
+    ]) {
+      expect(bash(command).allow, command).toBe(false);
+    }
+  });
+
+  it("blocks applying migrations and talking to the database", () => {
+    for (const command of ['psql "$DATABASE_URL" -f x.sql', "npx supabase db push", "supabase migration up", "psql -h db"]) {
+      expect(bash(command).allow, command).toBe(false);
+    }
+  });
+
+  it("blocks reading and writing outside the worktree", () => {
+    expect(guardDecision("Read", { file_path: "/Users/a/koodi/superporssi/.env.local" }, ctx).allow).toBe(false);
+    expect(guardDecision("Read", { file_path: "/Users/a/.tiistai-runner/config.env" }, ctx).allow).toBe(false);
+    expect(guardDecision("Edit", { file_path: "/etc/hosts" }, ctx).allow).toBe(false);
+    expect(guardDecision("Write", { file_path: `${ctx.worktree}/../SUP-1/x.ts` }, ctx).allow).toBe(false);
+    expect(bash("cat /Users/a/koodi/superporssi/.env.local").allow).toBe(false);
+    expect(bash("cat ~/.tiistai-runner/config.env").allow).toBe(false);
+  });
+
+  it("allows normal work inside the worktree", () => {
+    expect(bash("npm test").allow).toBe(true);
+    expect(bash("git commit -am 'x'").allow).toBe(true);
+    expect(bash("git status && git diff").allow).toBe(true);
+    expect(guardDecision("Read", { file_path: `${ctx.worktree}/src/x.ts` }, ctx).allow).toBe(true);
+    expect(guardDecision("Edit", { file_path: "src/x.ts" }, ctx).allow).toBe(true);
+    expect(guardDecision("Glob", { pattern: "**/*.ts" }, ctx).allow).toBe(true);
+  });
+});
