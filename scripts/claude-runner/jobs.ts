@@ -325,8 +325,19 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
       });
       return;
     case "cancelled":
-      await finish("cancelled", "Peruttu");
       await deps.previews.stop(ticketId);
+      if (signal.reason === "shutdown") {
+        // The runner is stopping (restart, logout): pick the ticket up again next start.
+        await finish("cancelled", "Ajuri pysähtyi, jatkuu");
+        await deps.db.setTicket(ticketId, {
+          claude_state: "queued",
+          claude_request: "run",
+          claude_requested_at: deps.now().toISOString(),
+          preview_port: null,
+        });
+        return;
+      }
+      await finish("cancelled", "Peruttu");
       await deps.db.setTicket(ticketId, { claude_state: "cancelled", claude_input_kind: null, preview_port: null });
       return;
     case "budget":

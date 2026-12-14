@@ -16,6 +16,8 @@ export type RunnerConfig = {
   runLimit: number;
   previewLimit: number;
   portRange: [number, number];
+  /** CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token` (subscription, not an API key). */
+  oauthToken?: string;
 };
 
 export const RUNNER_HOME = join(homedir(), ".tiistai-runner");
@@ -38,6 +40,7 @@ export function configFromVars(vars: Record<string, string>, home = RUNNER_HOME)
     runLimit: num("RUN_LIMIT", 6),
     previewLimit: num("PREVIEW_LIMIT", 4),
     portRange: [num("PORT_FROM", 3100), num("PORT_TO", 3199)],
+    oauthToken: vars.CLAUDE_CODE_OAUTH_TOKEN || undefined,
   };
 }
 

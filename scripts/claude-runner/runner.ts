@@ -1,0 +1,243 @@
+/**
+ * The runner: a long-lived process (launchd) that polls Supabase for Claude
+ * requests on tickets and runs them. `npm run runner` or install.sh.
+ */
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { ClaudeRequest } from "../../src/lib/claude";
+import { runClaude } from "./claude-cli";
+import { loadConfig } from "./config";
+import { createDb, type TicketJob } from "./db";
+import { applyMigrationJob, buildJob, mergeJob, previewJob, rejectJob, type JobDeps } from "./jobs";
+import { Previews } from "./previews";
+
+export type Jobs = {
+  build: (deps: JobDeps, ticketId: string, signal: AbortSignal) => Promise<void>;
+  applyMigration: (deps: JobDeps, ticketId: string, signal: AbortSignal) => Promise<void>;
+  merge: (deps: JobDeps, ticketId: string) => Promise<void>;
+  reject: (deps: JobDeps, ticketId: string) => Promise<void>;
+  preview: (deps: JobDeps, ticketId: string) => Promise<void>;
+};
+
+const JOBS: Jobs = {
+  build: buildJob,
+  applyMigration: applyMigrationJob,
+  merge: mergeJob,
+  reject: rejectJob,
+  preview: previewJob,
+};
+
+type Active = { kind: "claude" | "other"; controller: AbortController; done: Promise<void> };
+
+export type RunnerHooks = {
+  /** Called when idle after a merge; resolves true when the runner should exit to restart on new code. */
+  selfUpdate?: () => Promise<boolean>;
+  log?: (line: string) => void;
+};
+
+export class Runner {
+  private active = new Map<string, Active>();
+  private swept = false;
+  private mergedSinceCheck = false;
+  private timer: NodeJS.Timeout | null = null;
+  private beat: NodeJS.Timeout | null = null;
+  private ticking = false;
+
+  constructor(
+    private deps: JobDeps,
+    private jobs: Jobs = JOBS,
+    private hooks: RunnerHooks = {},
+  ) {}
+
+  private log(line: string) {
+    this.hooks.log?.(line);
+  }
+
+  private claudeRuns(): number {
+    return [...this.active.values()].filter((a) => a.kind === "claude").length;
+  }
+
+  private launch(ticketId: string, kind: Active["kind"], body: (signal: AbortSignal) => Promise<void>, after?: () => void) {
+    const controller = new AbortController();
+    const done = body(controller.signal)
+      .catch((error) => this.log(`Virhe tiketissä ${ticketId}: ${(error as Error).message}`))
+      .finally(() => {
+        this.active.delete(ticketId);
+        after?.();
+      });
+    this.active.set(ticketId, { kind, controller, done });
+  }
+
+  /** Orphaned running/merging tickets (crash, sleep through a kill) become failed. */
+  private async sweep() {
+    const stale = await this.deps.db.staleTickets(this.deps.now());
+    for (const t of stale) {
+      if (this.active.has(t.id)) continue;
+      await this.deps.db.failOpenRuns(t.id, "Ajuri pysähtyi");
+      await this.deps.db.setTicket(t.id, { claude_state: "failed", claude_error: "Ajuri pysähtyi", preview_port: null });
+      this.log(`Pysähtynyt ajo merkitty epäonnistuneeksi: ${t.id}`);
+    }
+  }
+
+  private pausedUntil(pending: TicketJob[]): Date | null {
+    const now = this.deps.now().getTime();
+    const pauses = pending
+      .map((p) => (p.claude_paused_until ? new Date(p.claude_paused_until).getTime() : 0))
+      .filter((t) => t > now);
+    return pauses.length ? new Date(Math.max(...pauses)) : null;
+  }
+
+  async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.step();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async step() {
+    const { db } = this.deps;
+    if (!this.swept) {
+      await this.sweep();
+      this.swept = true;
+    }
+
+    if (this.mergedSinceCheck && this.active.size === 0 && this.hooks.selfUpdate) {
+      this.mergedSinceCheck = false;
+      if (await this.hooks.selfUpdate()) return;
+    }
+
+    const pending = await db.pendingRequests();
+    const paused = this.pausedUntil(pending);
+
+    for (const job of pending) {
+      const request = job.claude_request as ClaudeRequest | null;
+      if (!request) continue;
+      const running = this.active.get(job.id);
+
+      if (request === "cancel") {
+        if (running) {
+          if (await db.claim(job.id, "cancel", null)) running.controller.abort("cancel");
+        } else {
+          await db.claim(job.id, "cancel", "cancelled");
+        }
+        continue;
+      }
+      if (running) continue;
+
+      if (request === "run" || request === "apply_migration") {
+        if (paused || this.claudeRuns() >= this.deps.cfg.runLimit) continue;
+        if (!(await db.claim(job.id, request, "running"))) continue;
+        const work = request === "run" ? this.jobs.build : this.jobs.applyMigration;
+        this.log(`${request === "run" ? "Aloitetaan" : "Ajetaan migraatio"}: ${job.id}`);
+        this.launch(job.id, "claude", (signal) => work(this.deps, job.id, signal));
+        continue;
+      }
+
+      if (!(await db.claim(job.id, request, null))) continue;
+      if (request === "merge") {
+        this.log(`Yhdistetään: ${job.id}`);
+        this.launch(job.id, "other", () => this.jobs.merge(this.deps, job.id), () => (this.mergedSinceCheck = true));
+      } else if (request === "reject") {
+        this.launch(job.id, "other", () => this.jobs.reject(this.deps, job.id));
+      } else if (request === "preview") {
+        this.launch(job.id, "other", () => this.jobs.preview(this.deps, job.id));
+      }
+    }
+  }
+
+  start(intervalMs = 3000) {
+    const loop = async () => {
+      try {
+        await this.tick();
+      } catch (error) {
+        this.log(`Kierros epäonnistui: ${(error as Error).message}`);
+      }
+      this.timer = setTimeout(loop, intervalMs);
+    };
+    void loop();
+    this.beat = setInterval(() => {
+      const ids = [...this.active.keys()];
+      void this.deps.db.heartbeat(ids).catch(() => {});
+    }, 30_000);
+  }
+
+  /** Stops polling, aborts Claude runs as a shutdown (they requeue), stops previews. */
+  async stop(waitMs = 20_000): Promise<void> {
+    if (this.timer) clearTimeout(this.timer);
+    if (this.beat) clearInterval(this.beat);
+    for (const a of this.active.values()) if (a.kind === "claude") a.controller.abort("shutdown");
+    const all = Promise.all([...this.active.values()].map((a) => a.done));
+    await Promise.race([all, new Promise((r) => setTimeout(r, waitMs))]);
+    this.deps.previews.stopAll();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+const exec = promisify(execFile);
+
+/** Brings ~/.tiistai-runner/self to origin/main; true when it moved (then exit to restart). */
+async function selfUpdate(selfDir: string, log: (l: string) => void): Promise<boolean> {
+  const git = (...args: string[]) => exec("git", ["-C", selfDir, ...args]).then((r) => r.stdout.trim());
+  try {
+    await git("fetch", "--quiet", "origin", "main");
+    const [head, main] = [await git("rev-parse", "HEAD"), await git("rev-parse", "origin/main")];
+    if (head === main) return false;
+    // Never move onto a main that does not have the runner yet.
+    await git("cat-file", "-e", `${main}:scripts/claude-runner/runner.ts`);
+    const lockChanged = (await git("diff", "--name-only", head, main, "--", "package-lock.json")) !== "";
+    await git("checkout", "--quiet", "--detach", "origin/main");
+    if (lockChanged) await exec("npm", ["ci", "--silent"], { cwd: selfDir });
+    log(`Päivitetty ${main.slice(0, 7)}: käynnistetään uudelleen.`);
+    return true;
+  } catch (error) {
+    log(`Itsepäivitys epäonnistui: ${(error as Error).message}`);
+    return false;
+  }
+}
+
+async function main() {
+  const cfg = loadConfig();
+  // `claude setup-token` output, if the developer stored it in config.env: the CLI
+  // then uses the subscription without depending on the interactive login.
+  if (cfg.oauthToken) process.env.CLAUDE_CODE_OAUTH_TOKEN = cfg.oauthToken;
+  const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
+  const deps: JobDeps = {
+    db: createDb(cfg),
+    cfg,
+    claude: runClaude,
+    previews: new Previews(cfg),
+    now: () => new Date(),
+    selfDir: join(cfg.home, "self"),
+  };
+  const runner: Runner = new Runner(deps, JOBS, {
+    log,
+    selfUpdate: async () => {
+      if (!(await selfUpdate(deps.selfDir, log))) return false;
+      await runner.stop();
+      process.exit(0);
+    },
+  });
+  const shutdown = async () => {
+    log("Pysäytetään…");
+    await runner.stop();
+    process.exit(0);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+  log(`Ajuri käynnissä (enintään ${cfg.runLimit} ajoa, ${cfg.previewLimit} esikatselua).`);
+  runner.start();
+}
+
+if (process.argv[1]?.endsWith("runner.ts")) {
+  main().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

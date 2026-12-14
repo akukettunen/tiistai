@@ -283,6 +283,19 @@ describe("jobs", () => {
     expect(fake.runs[0].state).not.toBe("failed");
   });
 
+  it("cancel → cancelled; a shutdown abort requeues instead", async () => {
+    ai.turns.push(() => ({ ok: false, stop: "cancelled", report: null }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("cancelled");
+
+    fake.addTicket("t2", 2, "Toinen");
+    const shutdown = new AbortController();
+    shutdown.abort("shutdown");
+    ai.turns.push(() => ({ ok: false, stop: "cancelled", report: null }));
+    await buildJob(deps, "t2", shutdown.signal);
+    expect(ticket("t2")).toMatchObject({ claude_state: "queued", claude_request: "run" });
+  });
+
   it("budget hit → failed 'Kustannusraja täyttyi', branch kept", async () => {
     ai.turns.push(() => ({ ok: false, stop: "budget", report: null, error: "Kustannusraja täyttyi" }));
     await buildJob(deps, "t1", signal);
