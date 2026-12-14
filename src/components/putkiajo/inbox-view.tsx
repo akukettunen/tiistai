@@ -65,8 +65,7 @@ export function InboxView({
   const [accountId, setAccountId] = useState<string>("all");
   const [folder, setFolder] = useState<FolderFilter>("inbox");
   const [selectedId, setSelectedId] = useState<string | null>(initialThreadId);
-  const [messages, setMessages] = useState<EmailMessage[]>([]);
-  const [loadingThread, setLoadingThread] = useState(false);
+  const [loaded, setLoaded] = useState<{ threadId: string; messages: EmailMessage[] } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [compose, setCompose] = useState<null | { replyTo?: EmailMessage }>(null);
   const [settings, setSettings] = useState(false);
@@ -84,20 +83,27 @@ export function InboxView({
     });
   }, [threads, accountId, folder]);
 
-  const selected = threads.find((thread) => thread.id === selectedId) ?? null;
+  // If the chosen thread is not in the current list, fall back to the first visible one.
+  const activeId =
+    selectedId && !visible.some((thread) => thread.id === selectedId) ? (visible[0]?.id ?? null) : selectedId;
+  const messages = useMemo(
+    () => (loaded && loaded.threadId === activeId ? loaded.messages : []),
+    [loaded, activeId],
+  );
+  const loadingThread = !!activeId && loaded?.threadId !== activeId;
+
+  const selected = threads.find((thread) => thread.id === activeId) ?? null;
   const selectedAccount = accounts.find((account) => account.id === selected?.account_id);
 
   const loadThread = useCallback(
     async (threadId: string) => {
-      setLoadingThread(true);
       const { data, error } = await supabase
         .from("email_messages")
         .select("*")
         .eq("thread_id", threadId)
         .order("sent_at");
-      setLoadingThread(false);
       if (error) return setToast(error.message);
-      setMessages((data ?? []) as EmailMessage[]);
+      setLoaded({ threadId, messages: (data ?? []) as EmailMessage[] });
     },
     [supabase],
   );
@@ -141,23 +147,21 @@ export function InboxView({
 
   useEffect(() => {
     if (!accounts.length) return;
-    void runSync();
+    const first = setTimeout(() => void runSync(), 0);
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void runSync();
     }, 120_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
   }, [accounts.length, runSync]);
 
   useEffect(() => {
-    if (selectedId) void loadThread(selectedId);
-    else setMessages([]);
-  }, [selectedId, loadThread]);
-
-  useEffect(() => {
-    if (selectedId && !visible.some((thread) => thread.id === selectedId)) {
-      setSelectedId(visible[0]?.id ?? null);
-    }
-  }, [visible, selectedId]);
+    if (!activeId) return;
+    const timer = setTimeout(() => void loadThread(activeId), 0);
+    return () => clearTimeout(timer);
+  }, [activeId, loadThread]);
 
   async function modify(action: "seen" | "unseen" | "archive", threadIds: string[]) {
     const response = await fetch("/api/mail/modify", {
@@ -168,7 +172,7 @@ export function InboxView({
     const payload = await response.json();
     if (!response.ok) return setToast(payload.error ?? "Update failed");
     await refreshLocal();
-    if (selectedId) void loadThread(selectedId);
+    if (activeId) void loadThread(activeId);
   }
 
   async function openThread(thread: EmailThread) {
@@ -258,7 +262,7 @@ export function InboxView({
               <button
                 onClick={() => void openThread(thread)}
                 className={`w-full border-b border-[#f0eff4] px-4 py-3 text-left hover:bg-[#fafafd] ${
-                  selectedId === thread.id ? "bg-[#f4f3ff]" : ""
+                  activeId === thread.id ? "bg-[#f4f3ff]" : ""
                 }`}
               >
                 <div className="flex items-baseline gap-2">
