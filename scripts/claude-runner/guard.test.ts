@@ -41,6 +41,16 @@ describe("guardDecision", () => {
     expect(bash("cat ~/.tiistai-runner/config.env").allow).toBe(false);
   });
 
+  it("blocks relative escapes, git aliases and Claude settings files", () => {
+    expect(bash("cat ../../../config.env").allow).toBe(false);
+    expect(bash("cd .. && cat ../../koodi/superporssi/.env.local").allow).toBe(false);
+    expect(bash('git config alias.p "pu""sh"').allow).toBe(false);
+    expect(bash("git -c alias.p=push p").allow).toBe(false);
+    expect(bash("env -u GIT_CONFIG_COUNT git status").allow).toBe(false);
+    expect(guardDecision("Write", { file_path: `${ctx.worktree}/.claude/settings.local.json` }, ctx).allow).toBe(false);
+    expect(bash("echo {} > .claude/settings.json").allow).toBe(false);
+  });
+
   it("allows normal work inside the worktree", () => {
     expect(bash("npm test").allow).toBe(true);
     expect(bash("git commit -am 'x'").allow).toBe(true);

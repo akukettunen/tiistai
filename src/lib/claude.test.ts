@@ -87,7 +87,7 @@ describe("runnerSettingsProblem", () => {
   const ok = { ...RUNNER_DEFAULTS, local_folder: "/Users/a/app" };
   it("accepts empty and complete settings", () => {
     expect(runnerSettingsProblem(RUNNER_DEFAULTS)).toBeNull();
-    expect(runnerSettingsProblem({ ...ok, preview_command: "npm run dev -- -p {port}", migration_apply_command: "psql -f {file}" })).toBeNull();
+    expect(runnerSettingsProblem({ ...ok, preview_command: "npm run dev -- -p {port}", migration_apply_command: "psql -v ON_ERROR_STOP=1 -f {file}" })).toBeNull();
   });
   it("needs an absolute folder", () => {
     expect(runnerSettingsProblem({ ...ok, local_folder: "~/app" })).toMatch(/kansio/i);
@@ -195,5 +195,16 @@ describe("docToMarkdown", () => {
       ],
     };
     expect(docToMarkdown(doc, (p) => `images/${p.split("/")[1]}`)).toBe("## Tavoite\n\n- a\n\n![](images/abc.png)");
+  });
+});
+
+describe("runnerSettingsProblem: psql", () => {
+  it("asks for ON_ERROR_STOP so a failing migration is not recorded as applied", async () => {
+    const { runnerSettingsProblem, RUNNER_DEFAULTS } = await import("./claude");
+    const base = { ...RUNNER_DEFAULTS, migrations_folder: "supabase/migrations" };
+    expect(runnerSettingsProblem({ ...base, migration_apply_command: 'psql "$DATABASE_URL" -f {file}' })).toMatch(/ON_ERROR_STOP/);
+    expect(
+      runnerSettingsProblem({ ...base, migration_apply_command: 'psql -v ON_ERROR_STOP=1 --single-transaction "$DATABASE_URL" -f {file}' }),
+    ).toBeNull();
   });
 });

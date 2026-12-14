@@ -1,5 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Previews } from "./previews";
@@ -45,5 +45,34 @@ describe("Previews", () => {
     previews = new Previews({ previewLimit: 4, portRange: [3160, 3169] }, { readyTimeoutMs: 1500 });
     await expect(previews.start("t1", { cwd, command: "sleep 30", env: {} })).rejects.toThrow(/esikatselu/i);
     expect(previews.running()).toEqual([]);
+  });
+});
+
+describe("Previews: exposure and stops", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "runner-previews2-"));
+  const LOOPBACK = `node -e "require('http').createServer((q,s)=>s.end('ok')).listen(Number(process.argv[1]),'127.0.0.1')" {port}`;
+  const lan = Object.values(networkInterfaces()).flat().some((a) => a && !a.internal);
+  let previews: Previews;
+  afterEach(() => previews?.stopAll());
+
+  it.skipIf(!lan)("refuses a preview that listens beyond loopback", async () => {
+    previews = new Previews({ previewLimit: 4, portRange: [3140, 3149] });
+    await expect(previews.start("t1", { cwd, command: SERVER, env: {}, loopbackOnly: true })).rejects.toThrow(/127\.0\.0\.1/);
+    expect(previews.running()).toEqual([]);
+    expect(await previews.start("t2", { cwd, command: LOOPBACK, env: {}, loopbackOnly: true })).toBeGreaterThanOrEqual(3140);
+  });
+
+  it("reports previews that stop: evicted or exited", async () => {
+    const stopped: string[] = [];
+    previews = new Previews({ previewLimit: 1, portRange: [3130, 3139] }, { onStopped: (id) => stopped.push(id) });
+    await previews.start("t1", { cwd, command: LOOPBACK, env: {} });
+    await previews.start("t2", { cwd, command: LOOPBACK, env: {} });
+    expect(stopped).toEqual(["t1"]);
+    const crash = `node -e "require('http').createServer((q,s)=>{s.end('ok');setTimeout(()=>process.exit(1),50)}).listen(Number(process.argv[1]),'127.0.0.1')" {port}`;
+    await previews.start("t3", { cwd, command: crash, env: {} });
+    await fetch(`http://127.0.0.1:${previews.port("t3")}/`).catch(() => {});
+    await new Promise((r) => setTimeout(r, 400));
+    expect(stopped).toContain("t3");
+    expect(previews.running()).not.toContain("t3");
   });
 });

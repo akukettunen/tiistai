@@ -54,16 +54,19 @@ folders; remove them with `git worktree remove` or let **Hylkää** do it.
 | Kansio | `/Users/you/Desktop/tuesday` |
 | Asennus | `npm ci` |
 | Tarkistukset | `npm test`, `npm run lint`, `npx tsc --noEmit` |
-| Esikatselu | `npm run dev -- -p {port}` |
+| Esikatselu | `npm run dev -- -H 127.0.0.1 -p {port}` |
 | Esikatselun polku | `/projects` |
 | Migraatiot | `supabase/migrations` |
-| Migraation ajo | `psql "$DATABASE_URL" -f {file}` |
+| Migraation ajo | `psql -v ON_ERROR_STOP=1 --single-transaction "$DATABASE_URL" -f {file}` |
 | Kirjautuminen | Supabase |
 | Salaisuudet | `.env.local` |
 | Salaiset muuttujat | `SUPABASE_SECRET_KEY`, `MCP_TOKEN`, `MAIL_ENCRYPTION_KEY`, `DATABASE_URL` |
 
 Claude gets the secrets file without the secret variables. The preview,
 screenshots and the migration command get all of it.
+
+Previews must listen on 127.0.0.1 only (`-H 127.0.0.1` for Next.js): the runner
+refuses a preview that other devices on the network can reach.
 
 Note: while Claude builds, the preview runs Claude's own code with the full
 secrets file. Withholding secrets stops accidents (Claude reading `.env.local`,

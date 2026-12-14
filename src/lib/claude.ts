@@ -163,10 +163,13 @@ export function runnerSettingsProblem(s: RunnerSettings): string | null {
     return "Kansion pitää olla koko polku, esim. /Users/sinä/koodi/sovellus.";
   }
   if (s.preview_command && !s.preview_command.includes("{port}")) {
-    return "Esikatselukomennossa pitää olla {port}, esim. npm run dev -- -p {port}.";
+    return "Esikatselukomennossa pitää olla {port}, esim. npm run dev -- -H 127.0.0.1 -p {port}.";
   }
   if (s.migration_apply_command && !s.migration_apply_command.includes("{file}")) {
     return "Migraation ajokomennossa pitää olla {file}, jotta vain tiketin oma tiedosto ajetaan.";
+  }
+  if (/\bpsql\b/.test(s.migration_apply_command) && !/ON_ERROR_STOP=(1|on)/i.test(s.migration_apply_command)) {
+    return 'Lisää psql-komentoon -v ON_ERROR_STOP=1 --single-transaction, muuten epäonnistunut migraatio näyttää onnistuneelta.';
   }
   if (s.migrations_folder && !s.migration_apply_command) {
     return "Anna migraatiokansiolle myös ajokomento, muuten hyväksyttyä migraatiota ei voi ajaa.";

@@ -94,13 +94,13 @@ export function buildPrompt(ctx: TicketContext, opts: PromptOptions): string {
   return parts.join("\n\n");
 }
 
-export function followUpPrompt(kind: "reply" | "after_migration" | "fix_conflict", body: string): string {
+export function followUpPrompt(kind: "reply" | "after_migration" | "fix_conflict", body: string, base = "main"): string {
   switch (kind) {
     case "reply":
       return `The developer replied on the ticket:\n\n${body}\n\nContinue on the same branch under the same rules, then end with a new structured report.`;
     case "after_migration":
       return "The developer approved your migration and it has been applied to the database. The app now runs against the new schema. Check your work against it, take the screenshots, and end with the final structured report.";
     case "fix_conflict":
-      return `Merging into the base branch failed:\n\n${body}\n\nRebase this branch on the latest origin base branch (\`git fetch origin\` then \`git rebase origin/<base>\`), resolve the conflicts keeping both intents, run the checks, commit, and end with a new structured report. Do not push.`;
+      return `Merging into ${base} stopped:\n\n${body}\n\nRebase this branch on the latest origin/${base} (\`git fetch origin\` then \`git rebase origin/${base}\`), resolve the conflicts keeping both intents, run the checks, commit, and end with a new structured report. Do not push.`;
   }
 }

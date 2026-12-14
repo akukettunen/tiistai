@@ -51,6 +51,8 @@ const IMAGES = ".claude-images";
 
 /** Per project: the migration apply that runs now; the next one waits for it. */
 export const migrationLocks = new Map<string, Promise<void>>();
+/** Per project: one merge at a time, so every push was checked on what it lands on. */
+export const mergeLocks = new Map<string, Promise<void>>();
 
 // ---------------------------------------------------------------------------
 // Paths and environments
@@ -64,9 +66,22 @@ function runDirOf(deps: JobDeps, ctx: TicketContext): string {
   return join(deps.cfg.home, "runs", ctx.key);
 }
 
+/** The runner's branch. A branch the developer typed on the ticket is never used (or deleted). */
 function branchOf(ctx: TicketContext): string {
-  return ctx.ticket.branch || branchName(ctx.key, ctx.ticket.title);
+  const typed = ctx.ticket.branch;
+  return typed && typed.startsWith("claude/") ? typed : branchName(ctx.key, ctx.ticket.title);
 }
+
+function ownsBranchField(ctx: TicketContext): boolean {
+  return !ctx.ticket.branch || ctx.ticket.branch.startsWith("claude/");
+}
+
+/** Git config for every process that runs Claude's code: pushing to origin goes nowhere. */
+const NO_PUSH: Record<string, string> = {
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "remote.origin.pushurl",
+  GIT_CONFIG_VALUE_0: "file:///dev/null/push-denied",
+};
 
 function secretsPath(settings: RunnerSettings): string | null {
   if (!settings.secrets_file) return null;
@@ -81,7 +96,7 @@ function fullSecrets(settings: RunnerSettings): EnvVars {
 
 /** What Claude, installs and checks get: the secrets file minus secret_vars. */
 function safeVars(settings: RunnerSettings): EnvVars {
-  return filterEnv(fullSecrets(settings), settings.secret_vars);
+  return { ...filterEnv(fullSecrets(settings), settings.secret_vars), ...NO_PUSH };
 }
 
 function quote(value: string): string {
@@ -205,14 +220,38 @@ async function guarded(deps: JobDeps, ticketId: string, body: () => Promise<void
   }
 }
 
-/** The developer's words since Claude last reported. */
-function pendingReply(ctx: TicketContext): string {
+/** Messages since Claude last reported: the developer's, and with `runner` the runner's too. */
+function sinceClaude(ctx: TicketContext, authors: ("developer" | "runner")[]): string {
   const lastClaude = ctx.messages.findLastIndex((m) => m.author === "claude");
   return ctx.messages
     .slice(lastClaude + 1)
-    .filter((m) => m.author === "developer")
+    .filter((m) => (authors as string[]).includes(m.author))
     .map((m) => m.body)
     .join("\n\n");
+}
+
+/** What a run after a stop says to Claude: the conflict or failed checks, or the developer's reply. */
+function followUpFor(ctx: TicketContext): FollowUp {
+  const kind = ctx.ticket.claude_input_kind;
+  if (kind === "merge_conflict" || kind === "checks_failed") {
+    return { kind: "fix_conflict", body: sinceClaude(ctx, ["runner", "developer"]) };
+  }
+  return { kind: "reply", body: sinceClaude(ctx, ["developer"]) || "Jatka." };
+}
+
+/** The ticket after an abort: requeued when the runner is stopping, else cancelled. */
+async function stopForAbort(deps: JobDeps, ticketId: string, signal: AbortSignal) {
+  await deps.previews.stop(ticketId);
+  if (signal.reason === "shutdown") {
+    await deps.db.setTicket(ticketId, {
+      claude_state: "queued",
+      claude_request: "run",
+      claude_requested_at: deps.now().toISOString(),
+      preview_port: null,
+    });
+  } else {
+    await deps.db.setTicket(ticketId, { claude_state: "cancelled", claude_input_kind: null, preview_port: null });
+  }
 }
 
 async function startPreview(deps: JobDeps, ctx: TicketContext, worktree: string): Promise<number | null> {
@@ -222,6 +261,7 @@ async function startPreview(deps: JobDeps, ctx: TicketContext, worktree: string)
       cwd: worktree,
       command: ctx.settings.preview_command,
       env: await previewEnv(deps, ctx),
+      loopbackOnly: true,
     });
   } catch (error) {
     await deps.db.addMessage(ctx.ticket.id, "runner", `Esikatselu ei käynnistynyt: ${(error as Error).message}`);
@@ -243,23 +283,25 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
   const cap = Number(ticket.claude_cost_cap ?? settings.default_cost_cap);
   const budget = Math.round((cap - ctx.spent) * 100) / 100;
   if (budget <= 0) return fail(deps, ticketId, BUDGET_HIT);
+  if (signal.aborted) return stopForAbort(deps, ticketId, signal);
 
   const worktree = worktreeOf(deps, ctx);
   const runDir = runDirOf(deps, ctx);
   mkdirSync(runDir, { recursive: true });
   const branch = branchOf(ctx);
-  if (ticket.branch !== branch) await deps.db.setTicket(ticketId, { branch });
+  if (ownsBranchField(ctx) && ticket.branch !== branch) await deps.db.setTicket(ticketId, { branch });
   const images = await prepareWorktree(deps, ctx, worktree);
 
   if (settings.install_command) {
     const install = await sh(worktree, settings.install_command, safeVars(settings));
     if (install.code !== 0) return fail(deps, ticketId, `Asennus epäonnistui:\n${tail(install.output)}`);
   }
+  if (signal.aborted) return stopForAbort(deps, ticketId, signal);
 
   const port = await startPreview(deps, ctx, worktree);
 
   // Claude's environment: no project secrets; the screenshot command on PATH.
-  const env = processEnv(settings);
+  const env = { ...processEnv(settings), ...NO_PUSH };
   if (port) {
     env.PATH = `${screenshotBin(deps, runDir)}:${env.PATH ?? ""}`;
     env.TIISTAI_PREVIEW = `http://localhost:${port}`;
@@ -276,10 +318,10 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
   });
 
   const sessionId = ticket.claude_session_id;
-  const reply = followUp ?? (sessionId ? { kind: "reply" as const, body: pendingReply(ctx) || "Jatka." } : null);
+  const reply = followUp ?? (sessionId ? followUpFor(ctx) : null);
   const prompt =
     reply && sessionId
-      ? followUpPrompt(reply.kind, reply.body)
+      ? followUpPrompt(reply.kind, reply.body, settings.base_branch)
       : buildPrompt(ctx, {
           imageFiles: images,
           screenshotCommand: port ? "tiistai-shot" : null,
@@ -287,6 +329,7 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
           migrationsFolder: settings.migrations_folder,
         });
   const model = (ticket.claude_model ?? settings.default_model) as ClaudeModel;
+  if (signal.aborted) return stopForAbort(deps, ticketId, signal);
 
   const runId = await deps.db.startRun(ticketId, sessionId ? "followup" : "build", model);
   const beat = setInterval(() => void deps.db.heartbeat([ticketId]).catch(() => {}), HEARTBEAT_MS);
@@ -325,21 +368,9 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
       });
       return;
     case "cancelled":
-      await deps.previews.stop(ticketId);
-      if (signal.reason === "shutdown") {
-        // The runner is stopping (restart, logout): pick the ticket up again next start.
-        await finish("cancelled", "Ajuri pysähtyi, jatkuu");
-        await deps.db.setTicket(ticketId, {
-          claude_state: "queued",
-          claude_request: "run",
-          claude_requested_at: deps.now().toISOString(),
-          preview_port: null,
-        });
-        return;
-      }
-      await finish("cancelled", "Peruttu");
-      await deps.db.setTicket(ticketId, { claude_state: "cancelled", claude_input_kind: null, preview_port: null });
-      return;
+      // A shutdown (restart, logout) requeues: the ticket is picked up again on the next start.
+      await finish("cancelled", signal.reason === "shutdown" ? "Ajuri pysähtyi, jatkuu" : "Peruttu");
+      return stopForAbort(deps, ticketId, signal);
     case "budget":
       await finish("failed", BUDGET_HIT);
       return fail(deps, ticketId, BUDGET_HIT);
@@ -407,17 +438,17 @@ async function report(deps: JobDeps, ctx: TicketContext, worktree: string, resul
 // Migration approval
 // ---------------------------------------------------------------------------
 
-async function withProjectLock(projectId: string, body: () => Promise<void>) {
-  const previous = migrationLocks.get(projectId) ?? Promise.resolve();
+async function withLock(locks: Map<string, Promise<void>>, key: string, body: () => Promise<void>) {
+  const previous = locks.get(key) ?? Promise.resolve();
   let release!: () => void;
   const mine = previous.then(() => new Promise<void>((r) => (release = r)));
-  migrationLocks.set(projectId, mine);
+  locks.set(key, mine);
   await previous;
   try {
     await body();
   } finally {
     release();
-    if (migrationLocks.get(projectId) === mine) migrationLocks.delete(projectId);
+    if (locks.get(key) === mine) locks.delete(key);
   }
 }
 
@@ -429,8 +460,9 @@ export function applyMigrationJob(deps: JobDeps, ticketId: string, signal: Abort
     if (!settings.migration_apply_command) {
       return needsInput(deps, ticketId, "migration", "Projektille ei ole asetettu migraation ajokomentoa.");
     }
+    if (signal.aborted) return stopForAbort(deps, ticketId, signal);
     let ok = true;
-    await withProjectLock(ctx.project.id, async () => {
+    await withLock(migrationLocks, ctx.project.id, async () => {
       const files = await newMigrationFiles(worktree, settings.base_branch, settings.migrations_folder);
       const applied = appliedMigrations(ctx.messages);
       const env = fullSecrets(settings);
@@ -460,15 +492,26 @@ function failedChecksMessage(checks: { command: string; ok: boolean; output_tail
   ].join("\n\n");
 }
 
+const MERGE_ATTEMPTS = 3;
+
 export function mergeJob(deps: JobDeps, ticketId: string): Promise<void> {
   return guarded(deps, ticketId, async () => {
     const ctx = await deps.db.loadTicketContext(ticketId);
-    const { settings } = ctx;
-    const worktree = worktreeOf(deps, ctx);
-    await deps.previews.stop(ticketId);
-    await deps.db.setTicket(ticketId, { preview_port: null });
-    if (!existsSync(worktree)) return fail(deps, ticketId, "Tiketin työkopiota ei löydy.");
+    await withLock(mergeLocks, ctx.project.id, () => merge(deps, ctx));
+  });
+}
 
+/** Rebase on fresh main, install, check, push; if main moved meanwhile, all of it again. */
+async function merge(deps: JobDeps, ctx: TicketContext) {
+  const { settings } = ctx;
+  const ticketId = ctx.ticket.id;
+  const worktree = worktreeOf(deps, ctx);
+  await deps.previews.stop(ticketId);
+  await deps.db.setTicket(ticketId, { preview_port: null });
+  if (!existsSync(worktree)) return fail(deps, ticketId, "Tiketin työkopiota ei löydy.");
+
+  let lastPush = "";
+  for (let attempt = 1; attempt <= MERGE_ATTEMPTS; attempt++) {
     const rebased = await rebaseOnBase(worktree, settings.base_branch);
     if (!rebased.ok) return needsInput(deps, ticketId, "merge_conflict", `Yhdistäminen ei onnistunut. ${rebased.conflict}`);
 
@@ -479,25 +522,22 @@ export function mergeJob(deps: JobDeps, ticketId: string): Promise<void> {
     const checks = await runChecks(worktree, settings.check_commands, safeVars(settings));
     if (checks.some((c) => !c.ok)) return needsInput(deps, ticketId, "checks_failed", failedChecksMessage(checks));
 
-    let pushed = await pushToBase(worktree, settings.base_branch);
-    if (!pushed.ok) {
-      // Main moved during the checks: rebase once more and retry.
-      const again = await rebaseOnBase(worktree, settings.base_branch);
-      if (!again.ok) return needsInput(deps, ticketId, "merge_conflict", `Yhdistäminen ei onnistunut. ${again.conflict}`);
-      pushed = await pushToBase(worktree, settings.base_branch);
-      if (!pushed.ok) return needsInput(deps, ticketId, "checks_failed", `Main muuttui, yritä uudelleen.\n\n${tail(pushed.output)}`);
+    const pushed = await pushToBase(worktree, settings.base_branch);
+    if (pushed.ok) {
+      const sha = await headSha(worktree);
+      await removeWorktree(settings.local_folder, worktree, branchOf(ctx));
+      await deps.db.setTicket(ticketId, {
+        claude_state: "merged",
+        claude_input_kind: null,
+        claude_error: "",
+        preview_port: null,
+      });
+      await deps.db.addMessage(ticketId, "runner", `Yhdistetty mainiin ${sha}`);
+      return;
     }
-
-    const sha = await headSha(worktree);
-    await removeWorktree(settings.local_folder, worktree, branchOf(ctx));
-    await deps.db.setTicket(ticketId, {
-      claude_state: "merged",
-      claude_input_kind: null,
-      claude_error: "",
-      preview_port: null,
-    });
-    await deps.db.addMessage(ticketId, "runner", `Yhdistetty mainiin ${sha}`);
-  });
+    lastPush = pushed.output;
+  }
+  return needsInput(deps, ticketId, "checks_failed", `Main muuttui kesken yhdistämisen, yritä uudelleen.\n\n${tail(lastPush)}`);
 }
 
 export function rejectJob(deps: JobDeps, ticketId: string): Promise<void> {
@@ -512,6 +552,9 @@ export function rejectJob(deps: JobDeps, ticketId: string): Promise<void> {
       claude_input_kind: null,
       claude_error: "",
       preview_port: null,
+      // The branch and its session are gone: a new run starts from the ticket again.
+      claude_session_id: null,
+      ...(ownsBranchField(ctx) ? { branch: "" } : {}),
     });
     await deps.db.addMessage(ticketId, "runner", "Hylätty: haara ja työkopio poistettu.");
   });

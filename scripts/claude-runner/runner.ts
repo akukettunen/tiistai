@@ -101,6 +101,7 @@ export class Runner {
   private async step() {
     const { db } = this.deps;
     if (!this.swept) {
+      await db.clearPreviewPorts();
       await this.sweep();
       this.swept = true;
     }
@@ -208,11 +209,16 @@ async function main() {
   // then uses the subscription without depending on the interactive login.
   if (cfg.oauthToken) process.env.CLAUDE_CODE_OAUTH_TOKEN = cfg.oauthToken;
   const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
+  const db = createDb(cfg);
+  const previews = new Previews(cfg, {
+    // Evicted, crashed or stopped: the ticket must not keep a link to that port.
+    onStopped: (ticketId) => void db.setTicket(ticketId, { preview_port: null }).catch(() => {}),
+  });
   const deps: JobDeps = {
-    db: createDb(cfg),
+    db,
     cfg,
     claude: runClaude,
-    previews: new Previews(cfg),
+    previews,
     now: () => new Date(),
     selfDir: join(cfg.home, "self"),
   };

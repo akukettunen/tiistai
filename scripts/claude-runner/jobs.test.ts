@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -17,7 +18,7 @@ import { Previews } from "./previews";
 import { advanceMain, commitFile, git, makeRepos } from "./test-repos";
 
 const SELF = resolve(__dirname, "../..");
-const SERVER = `node -e "require('http').createServer((q,s)=>s.end(String(process.env.SECRET))).listen(Number(process.argv[1]))" {port}`;
+const SERVER = `node -e "require('http').createServer((q,s)=>s.end(String(process.env.SECRET))).listen(Number(process.argv[1]),'127.0.0.1')" {port}`;
 
 // ---------------------------------------------------------------------------
 // In-memory database
@@ -110,6 +111,7 @@ function fakeDb(settings: () => RunnerSettings) {
     staleTickets: async () => [],
     failOpenRuns: async () => {},
     ownerEmail: async () => "dev@example.com",
+    clearPreviewPorts: async () => {},
   };
 
   const developerSays = (ticketId: string, body: string) =>
@@ -426,5 +428,85 @@ describe("jobs", () => {
     await previewJob(deps, "t1");
     expect(ticket().preview_port).not.toBeNull();
     expect(await (await fetch(`http://localhost:${ticket().preview_port}/`)).text()).toBe("s3cret");
+  });
+  it("Claude's git cannot push: the push URL points nowhere", async () => {
+    ai.turns.push(commits({ "src/card.ts": "bold" }));
+    await buildJob(deps, "t1", signal);
+    const env = ai.calls[0].env;
+    expect(env.GIT_CONFIG_KEY_0).toBe("remote.origin.pushurl");
+    const push = spawnSync("git", ["push", "origin", "HEAD:refs/heads/main"], { cwd: worktree(), env: env as NodeJS.ProcessEnv, encoding: "utf8" });
+    expect(push.status).not.toBe(0);
+    expect(git(repos.origin, "log", "-1", "--format=%s", "main")).toBe("supabase/migrations/001_init.sql");
+  });
+
+  it("reject clears the session and Claude's branch so a new run starts fresh", async () => {
+    await buildJob(deps, "t1", signal);
+    await rejectJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_session_id: null, branch: "" });
+    await buildJob(deps, "t1", signal);
+    expect(ai.calls[1].args).not.toContain("--resume");
+    expect(ai.calls[1].prompt).toContain("# Ticket SUP-1");
+  });
+
+  it("a branch typed on the ticket is never used or deleted", async () => {
+    git(repos.source, "branch", "feature/x", "main");
+    await fake.db.setTicket("t1", { branch: "feature/x" });
+    await buildJob(deps, "t1", signal);
+    expect(git(worktree(), "branch", "--show-current")).toBe("claude/SUP-1-lihavoi-numero");
+    expect(ticket().branch).toBe("feature/x");
+    await rejectJob(deps, "t1");
+    expect(git(repos.source, "branch", "--list", "feature/x")).not.toBe("");
+    expect(ticket().branch).toBe("feature/x");
+  });
+
+  it("a cancel that lands before Claude starts stops the build", async () => {
+    const cancel = new AbortController();
+    cancel.abort("cancel");
+    await buildJob(deps, "t1", cancel.signal);
+    expect(ai.calls).toHaveLength(0);
+    expect(ticket().claude_state).toBe("cancelled");
+    expect(deps.previews.running()).toEqual([]);
+  });
+
+  it("a reply after a merge conflict tells Claude what failed", async () => {
+    ai.turns.push(commits({ "README.md": "from claude\n" }));
+    await buildJob(deps, "t1", signal);
+    advanceMain(repos, "README.md", "from main\n");
+    await mergeJob(deps, "t1");
+    fake.developerSays("t1", "korjaa");
+    await buildJob(deps, "t1", signal);
+    expect(ai.calls[1].prompt).toContain("README.md");
+    expect(ai.calls[1].prompt).toContain("korjaa");
+    expect(ai.calls[1].prompt).toContain("origin/main");
+    expect(ai.calls[1].prompt).not.toContain("<base>");
+  });
+
+  it("a push rejected because main moved reruns the checks before pushing", async () => {
+    ai.turns.push(commits({ "src/card.ts": "bold" }));
+    await buildJob(deps, "t1", signal);
+    const marker = join(repos.root, "moved");
+    const log = join(repos.root, "checks.log");
+    const mover = join(repos.root, "mover");
+    settings.check_commands = [
+      `echo run >> ${log}; if [ ! -f ${marker} ]; then touch ${marker}; git clone -q ${repos.origin} ${mover} && git -C ${mover} -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved && git -C ${mover} push -q ${repos.origin} HEAD:main; fi`,
+    ];
+    await mergeJob(deps, "t1");
+    expect(ticket().claude_state).toBe("merged");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["run", "run"]);
+    expect(git(repos.origin, "log", "-1", "--format=%s", "main")).toBe("src/card.ts");
+  });
+
+  it("merges in one project run one at a time", async () => {
+    fake.addTicket("t2", 2, "Toinen");
+    ai.turns.push(commits({ "a.txt": "a" }));
+    await buildJob(deps, "t1", signal);
+    ai.turns.push(commits({ "b.txt": "b" }));
+    await buildJob(deps, "t2", signal);
+    const log = join(repos.root, "merge.log");
+    settings.check_commands = [`echo start >> ${log}; sleep 0.3; echo end >> ${log}`];
+    await Promise.all([mergeJob(deps, "t1"), mergeJob(deps, "t2")]);
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["start", "end", "start", "end"]);
+    expect(ticket("t1").claude_state).toBe("merged");
+    expect(ticket("t2").claude_state).toBe("merged");
   });
 });

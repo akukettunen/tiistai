@@ -13,6 +13,7 @@ function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lo
   const patches: Record<string, TicketPatch[]> = {};
   const failedRuns: string[] = [];
   const claims: string[] = [];
+  const cleared = { count: 0 };
   const db = {
     async pendingRequests(): Promise<TicketJob[]> {
       return pending.map((p, i) => ({
@@ -42,6 +43,9 @@ function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lo
       failedRuns.push(id);
     },
     heartbeat: async () => {},
+    async clearPreviewPorts() {
+      cleared.count++;
+    },
   } as unknown as Db;
 
   const started: { id: string; kind: string; signal?: AbortSignal; done: () => void }[] = [];
@@ -65,6 +69,7 @@ function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lo
     patches,
     failedRuns,
     claims,
+    cleared,
     started,
     setClock: (d: Date) => (clock = d),
     flush: () => new Promise((r) => setTimeout(r, 0)),
@@ -80,6 +85,13 @@ describe("Runner", () => {
     // Only on the first tick.
     await t.runner.tick();
     expect(t.failedRuns).toEqual(["a", "b"]);
+  });
+
+  it("clears stored preview ports at start (no preview survives a restart)", async () => {
+    const t = setup();
+    await t.runner.tick();
+    await t.runner.tick();
+    expect(t.cleared.count).toBe(1);
   });
 
   it("never runs more than runLimit at once", async () => {

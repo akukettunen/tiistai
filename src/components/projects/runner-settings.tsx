@@ -56,10 +56,10 @@ export function RunnerSettingsFields({
             onChange={(event) => set("check_commands", lines(event.target.value))}
           />
         </Field>
-        {text("preview_command", "Esikatselukomento", "npm run dev -- -p {port}", "Tyhjä = ei esikatselua eikä kuvakaappauksia.")}
+        {text("preview_command", "Esikatselukomento", "npm run dev -- -H 127.0.0.1 -p {port}", "Tyhjä = ei esikatselua eikä kuvakaappauksia.")}
         {text("preview_path", "Esikatselun polku", "/")}
         {text("migrations_folder", "Migraatiokansio", "supabase/migrations", "Tyhjä = ei migraatioiden hyväksyntää.")}
-        {text("migration_apply_command", "Migraation ajokomento", 'psql "$DATABASE_URL" -f {file}')}
+        {text("migration_apply_command", "Migraation ajokomento", 'psql -v ON_ERROR_STOP=1 --single-transaction "$DATABASE_URL" -f {file}')}
         <Field label="Kirjautuminen esikatseluun">
           <select
             className={`${selectClass} w-full`}

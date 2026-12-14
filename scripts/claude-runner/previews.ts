@@ -3,12 +3,43 @@
  * `previewLimit` run at once; the oldest stops first.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
+import { networkInterfaces } from "node:os";
 import type { RunnerConfig } from "./config";
 
 type Preview = { port: number; child: ChildProcess; startedAt: number };
 
-export type PreviewStart = { cwd: string; command: string; env: Record<string, string> };
+export type PreviewStart = {
+  cwd: string;
+  command: string;
+  env: Record<string, string>;
+  /** Refuse a server other devices on the network can reach (it runs with full secrets and sign-in). */
+  loopbackOnly?: boolean;
+};
+
+/** True when something accepts connections on this port at one of the Mac's network addresses. */
+async function reachableFromNetwork(port: number): Promise<boolean> {
+  const addresses = Object.values(networkInterfaces())
+    .flat()
+    .filter((a) => a && !a.internal && !a.address.startsWith("fe80"))
+    .map((a) => a!.address);
+  const tries = addresses.map(
+    (host) =>
+      new Promise<boolean>((resolve) => {
+        const socket = connect({ host, port, timeout: 1000 });
+        socket.once("connect", () => {
+          socket.destroy();
+          resolve(true);
+        });
+        socket.once("timeout", () => {
+          socket.destroy();
+          resolve(false);
+        });
+        socket.once("error", () => resolve(false));
+      }),
+  );
+  return (await Promise.all(tries)).some(Boolean);
+}
 
 function portFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -41,12 +72,14 @@ function killTree(child: ChildProcess) {
 export class Previews {
   private previews = new Map<string, Preview>();
   private readyTimeoutMs: number;
+  private onStopped: (ticketId: string) => void;
 
   constructor(
     private cfg: Pick<RunnerConfig, "previewLimit" | "portRange">,
-    opts: { readyTimeoutMs?: number } = {},
+    opts: { readyTimeoutMs?: number; onStopped?: (ticketId: string) => void } = {},
   ) {
     this.readyTimeoutMs = opts.readyTimeoutMs ?? 120_000;
+    this.onStopped = opts.onStopped ?? (() => {});
   }
 
   running(): string[] {
@@ -83,12 +116,25 @@ export class Previews {
       detached: true,
       stdio: "ignore",
     });
-    this.previews.set(ticketId, { port, child, startedAt: Date.now() });
+    const preview: Preview = { port, child, startedAt: Date.now() };
+    this.previews.set(ticketId, preview);
+    // A preview that dies on its own: forget it and report it, so no link points at a dead or reused port.
+    child.once("exit", () => {
+      if (this.previews.get(ticketId) !== preview) return;
+      this.previews.delete(ticketId);
+      this.onStopped(ticketId);
+    });
 
     const deadline = Date.now() + this.readyTimeoutMs;
     while (Date.now() < deadline) {
       if (child.exitCode !== null) break;
-      if (await answers(port)) return port;
+      if (await answers(port)) {
+        if (o.loopbackOnly && (await reachableFromNetwork(port))) {
+          await this.stop(ticketId);
+          throw new Error("Esikatselu näkyy koko verkkoon: kuuntele vain osoitteessa 127.0.0.1 (esim. next dev -H 127.0.0.1).");
+        }
+        return port;
+      }
       await new Promise((r) => setTimeout(r, 500));
     }
     await this.stop(ticketId);
@@ -100,6 +146,7 @@ export class Previews {
     if (!preview) return;
     this.previews.delete(ticketId);
     killTree(preview.child);
+    this.onStopped(ticketId);
     // Wait briefly for the port to be released.
     for (let i = 0; i < 20 && !(await portFree(preview.port)); i++) await new Promise((r) => setTimeout(r, 100));
   }

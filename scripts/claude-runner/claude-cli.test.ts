@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { claudeArgs, claudeEnv, detectUsageLimit, parseStream } from "./claude-cli";
+import { claudeArgs, claudeEnv, detectUsageLimit, parseStream, runClaude } from "./claude-cli";
 
 const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf8").split("\n");
 
@@ -91,5 +91,14 @@ describe("claudeEnv", () => {
   it("removes API keys so the subscription is used", () => {
     const env = claudeEnv({ ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", CLAUDE_CODE_USE_BEDROCK: "1", PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "o" });
     expect(env).toEqual({ PATH: "/bin", CLAUDE_CODE_OAUTH_TOKEN: "o" });
+  });
+});
+
+describe("runClaude", () => {
+  it("does not start the CLI when the run is already cancelled", async () => {
+    const c = new AbortController();
+    c.abort("cancel");
+    const r = await runClaude({ cwd: "/nonexistent-dir", args: [], prompt: "", env: { PATH: "/nonexistent" }, signal: c.signal });
+    expect(r.stop).toBe("cancelled");
   });
 });

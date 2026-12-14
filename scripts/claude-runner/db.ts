@@ -87,6 +87,8 @@ export type Db = {
   /** Marks this ticket's open runs as failed. */
   failOpenRuns(ticketId: string, error: string): Promise<void>;
   ownerEmail(): Promise<string>;
+  /** No preview survives a runner restart: forget every stored port. */
+  clearPreviewPorts(): Promise<void>;
 };
 
 function check<T>(result: { data: T; error: { message: string } | null }): T {
@@ -227,6 +229,10 @@ export function createDb(cfg: RunnerConfig): Db {
           .eq("ticket_id", ticketId)
           .eq("state", "running"),
       );
+    },
+
+    async clearPreviewPorts() {
+      check(await sb.from("tickets").update({ preview_port: null }).eq("owner_id", owner).not("preview_port", "is", null));
     },
 
     async ownerEmail() {

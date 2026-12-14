@@ -196,6 +196,10 @@ export type RunClaude = (o: {
 
 export const runClaude: RunClaude = (o) =>
   new Promise((resolve) => {
+    // An abort listener never fires for a signal that is already aborted.
+    if (o.signal.aborted) {
+      return resolve({ ok: false, sessionId: null, report: null, usage: ZERO, stop: "cancelled", resetsAt: null, error: "Peruttu" });
+    }
     const child = spawn("claude", o.args, { cwd: o.cwd, env: claudeEnv(o.env) as NodeJS.ProcessEnv });
     const lines: string[] = [];
     let buffer = "";

@@ -37,8 +37,12 @@ function pathDecision(raw: string, ctx: GuardContext): GuardDecision {
     if (inside(full, forbidden) && !inside(full, ctx.worktree)) return deny(`Ei pääsyä: ${forbidden}`);
   }
   if (!inside(full, ctx.worktree)) return deny("Pysy tiketin työkopiossa.");
+  if (CLAUDE_SETTINGS.test(full)) return deny("Älä muuta Clauden asetuksia.");
   return ALLOW;
 }
+
+/** Claude Code settings inside the worktree could switch the guard hook off. */
+const CLAUDE_SETTINGS = /(^|\/)\.claude\/settings[^/]*\.json$/;
 
 const BASH_RULES: [RegExp, string][] = [
   [/\bgit\b[^;&|\n]*\bpush\b/, "Älä pushaa: kehittäjä yhdistää tarkistuksen jälkeen."],
@@ -49,15 +53,25 @@ const BASH_RULES: [RegExp, string][] = [
   [/\bgit\b[^;&|\n]*\breset\s+--hard\s+origin\//, "Älä nollaa haaraa pohjahaaraan."],
   [/\bpsql\b|\bpg_dump\b|\bpg_restore\b/, "Älä käytä tietokantaa: migraatio ajetaan vasta kehittäjän hyväksynnällä."],
   [/\bsupabase\b[^;&|\n]*\b(db\s+(push|reset|execute)|migration\s+(up|repair))/, "Älä aja migraatioita."],
+  // Ways around the push rule: aliases, push URLs, remotes, the env that disables pushing.
+  [/\balias\./, "Älä tee git-aliaksia."],
+  [/pushurl|insteadof/i, "Älä muuta etärepon osoitteita."],
+  [/\bgit\b[^;&|\n]*\bremote\s+(add|set-url|rename)\b/, "Älä muuta etärepoja."],
+  [/\bGIT_CONFIG|\benv\s+(-u|--unset|-i|--ignore-environment)\b|\bunset\s+GIT_/, "Älä muuta gitin ympäristöä."],
+  [/\.claude\/settings/, "Älä muuta Clauden asetuksia."],
 ];
 
 function bashDecision(command: string, ctx: GuardContext): GuardDecision {
   for (const [pattern, reason] of BASH_RULES) if (pattern.test(command)) return deny(reason);
   const applyHead = ctx.applyCommand.split("{file}")[0].trim();
   if (applyHead && command.includes(applyHead)) return deny("Älä aja migraatiota: kehittäjä hyväksyy ensin.");
-  // Absolute or ~ paths that point at forbidden places.
   for (const token of command.split(/[\s'"=<>|;&()]+/)) {
     if (!token) continue;
+    // Relative paths that climb out of the worktree (../../config.env).
+    if (/(^|\/)\.\.(\/|$)/.test(token) && !inside(resolve(ctx.worktree, token), ctx.worktree)) {
+      return deny("Pysy tiketin työkopiossa.");
+    }
+    // Absolute or ~ paths that point at forbidden places.
     const path = expandHome(token);
     if (!isAbsolute(path)) continue;
     for (const forbidden of ctx.forbiddenPaths) {
