@@ -76,5 +76,10 @@ echo "✓ claude vastaa tilauksella"
 mkdir -p "$(dirname "$PLIST")"
 sed -e "s|__HOME__|$HOME|g" -e "s|__PATH__|$PATH|g" "$SELF/scripts/claude-runner/$LABEL.plist" > "$PLIST"
 launchctl bootout "gui/$UID/$LABEL" 2>/dev/null || true
+# bootout returns before the old runner has stopped; bootstrapping too early fails with "5: Input/output error".
+for _ in $(seq 1 30); do
+  launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1 || break
+  sleep 1
+done
 launchctl bootstrap "gui/$UID" "$PLIST"
 echo "✓ käynnissä: launchctl print gui/$UID/$LABEL · loki: $RUNNER_HOME/logs/runner.log"
