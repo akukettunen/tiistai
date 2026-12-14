@@ -275,7 +275,7 @@ export function ClaudePanel({
               Hylkää
             </button>
             <button type="button" className={primaryButton} onClick={() => void send("merge")} disabled={sending}>
-              Valmis → main
+              {settings.repos.length > 0 ? "Valmis → julkaisu" : "Valmis → main"}
             </button>
           </span>
         </div>

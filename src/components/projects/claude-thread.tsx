@@ -53,6 +53,14 @@ export function ClaudeReportView({ report }: { report: ClaudeReport }) {
           <p className="whitespace-pre-wrap text-sm text-[#29283a]">{report.brief}</p>
         </div>
       )}
+      {report.changed_repos && (
+        <p className="text-xs text-[#4a4858]">
+          <span className="font-semibold text-[#6e6c7d]">Muutetut repot: </span>
+          {report.changed_repos.length > 0
+            ? report.changed_repos.map((r) => `${r.name} → ${r.base_branch}`).join(", ")
+            : "ei muutoksia"}
+        </p>
+      )}
       <List title="Mahdolliset ongelmat" items={report.problems} />
       <List title="Testattavaksi" items={report.how_to_test} />
       {report.screenshots.length > 0 && (
@@ -66,13 +74,14 @@ export function ClaudeReportView({ report }: { report: ClaudeReport }) {
         <div className="flex flex-wrap gap-1.5">
           {report.checks.map((c) => (
             <span
-              key={c.command}
+              key={`${c.repo ?? ""}:${c.command}`}
               title={c.ok ? c.command : `${c.command}\n\n${c.output_tail}`}
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] ${
                 c.ok ? "bg-[#e7f6ec] text-[#1f7a3d]" : "bg-[#fdecee] text-[#c62f3a]"
               }`}
             >
               {c.ok ? <Check size={12} /> : <X size={12} />}
+              {c.repo && <span className="font-sans font-semibold">{c.repo}:</span>}
               {c.command}
             </span>
           ))}
@@ -84,8 +93,11 @@ export function ClaudeReportView({ report }: { report: ClaudeReport }) {
           {report.checks
             .filter((c) => !c.ok)
             .map((c) => (
-              <pre key={c.command} className="mt-1 max-h-48 overflow-auto rounded bg-[#f7f7fb] p-2 text-[11px]">
-                {`$ ${c.command}\n${c.output_tail}`}
+              <pre
+                key={`${c.repo ?? ""}:${c.command}`}
+                className="mt-1 max-h-48 overflow-auto rounded bg-[#f7f7fb] p-2 text-[11px]"
+              >
+                {`${c.repo ? `${c.repo}/ ` : ""}$ ${c.command}\n${c.output_tail}`}
               </pre>
             ))}
         </details>

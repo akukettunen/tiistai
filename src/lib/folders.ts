@@ -1,4 +1,5 @@
 /** Folder listings the runner sends to the app's folder picker. */
+import { REPO_DEFAULTS, type RepoSettings } from "./claude";
 
 export type FolderEntry = {
   name: string;
@@ -51,4 +52,23 @@ export const NO_RUNNER = "Ajuri ei vastaa — kirjoita polku käsin.";
  */
 export function fallsBackToHome(o: { path: string; fromStart: boolean; error: string }): boolean {
   return o.fromStart && o.path !== "" && o.error !== NO_RUNNER;
+}
+
+/**
+ * The repos inside a picked folder, as project repo settings: what was set
+ * for a repo before stays; a new one gets its checked-out branch and is on
+ * when it has an origin to push to. No repos inside: [] (the folder is the repo).
+ */
+export function reposFromListing(listing: FolderListing, existing: RepoSettings[]): RepoSettings[] {
+  return listing.folders
+    .filter((f) => f.is_repo)
+    .map(
+      (f) =>
+        existing.find((r) => r.name === f.name) ?? {
+          ...REPO_DEFAULTS,
+          name: f.name,
+          base_branch: f.branch && !/^[0-9a-f]{7}$/.test(f.branch) ? f.branch : REPO_DEFAULTS.base_branch,
+          enabled: f.remote !== false,
+        },
+    );
 }

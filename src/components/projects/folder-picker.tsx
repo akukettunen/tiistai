@@ -22,7 +22,8 @@ export function FolderPicker({
   onClose,
 }: {
   initial: string;
-  onPick: (path: string) => void;
+  /** The picked folder, with its listing (what is inside it). */
+  onPick: (path: string, listing: FolderListing) => void;
   onClose: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
@@ -167,7 +168,7 @@ export function FolderPicker({
           type="button"
           className={`${primaryButton} h-8`}
           disabled={!listing}
-          onClick={() => listing && onPick(listing.path)}
+          onClick={() => listing && onPick(listing.path, listing)}
         >
           Valitse tämä kansio
         </button>
