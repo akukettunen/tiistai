@@ -26,6 +26,7 @@ const ctx: TicketContext = {
   checklist: [{ text: "Päivitä testit", done: false }],
   messages: [],
   spent: 0,
+  runCosts: [],
 };
 
 const opts = {

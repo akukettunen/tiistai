@@ -42,6 +42,8 @@ export type TicketContext = {
   messages: TicketMessage[];
   /** Estimated USD over all runs so far. */
   spent: number;
+  /** Per-run cost and session, to turn a resumed session's cumulative cost into this run's share. */
+  runCosts: { session_id: string | null; cost_usd: number }[];
 };
 
 export type TicketPatch = Partial<
@@ -141,8 +143,12 @@ export function createDb(cfg: RunnerConfig): Db {
           ? sb.from("project_features").select("title, description").eq("id", ticket.feature_id).single()
           : Promise.resolve({ data: null, error: null }),
         sb.from("ticket_messages").select("*").eq("ticket_id", ticketId).order("created_at"),
-        sb.from("ticket_runs").select("cost_usd").eq("ticket_id", ticketId),
+        sb.from("ticket_runs").select("cost_usd, session_id").eq("ticket_id", ticketId),
       ]);
+      const runCosts = ((check(runs) ?? []) as { cost_usd: number; session_id: string | null }[]).map((r) => ({
+        session_id: r.session_id,
+        cost_usd: Number(r.cost_usd),
+      }));
       const p = check(project) as { id: string; key: string; name: string; description: string; runner: unknown };
       return {
         ticket,
@@ -152,7 +158,8 @@ export function createDb(cfg: RunnerConfig): Db {
         feature: check(feature) as TicketContext["feature"],
         checklist: ticket.checklist ?? [],
         messages: (check(messages) ?? []) as TicketMessage[],
-        spent: ((check(runs) ?? []) as { cost_usd: number }[]).reduce((sum, r) => sum + Number(r.cost_usd), 0),
+        spent: runCosts.reduce((sum, r) => sum + r.cost_usd, 0),
+        runCosts,
       };
     },
 

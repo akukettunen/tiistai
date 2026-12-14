@@ -1,0 +1,417 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  MIGRATION_APPLIED,
+  NO_CLAUDE,
+  RUNNER_DEFAULTS,
+  type ClaudeReport,
+  type RunnerSettings,
+  type TicketMessage,
+} from "../../src/lib/claude";
+import type { ClaudeResult, ParsedReport, RunClaude } from "./claude-cli";
+import type { RunnerConfig } from "./config";
+import type { Db, TicketContext, TicketRow } from "./db";
+import { applyMigrationJob, buildJob, mergeJob, migrationLocks, previewJob, rejectJob, type JobDeps } from "./jobs";
+import { Previews } from "./previews";
+import { advanceMain, commitFile, git, makeRepos } from "./test-repos";
+
+const SELF = resolve(__dirname, "../..");
+const SERVER = `node -e "require('http').createServer((q,s)=>s.end(String(process.env.SECRET))).listen(Number(process.argv[1]))" {port}`;
+
+// ---------------------------------------------------------------------------
+// In-memory database
+// ---------------------------------------------------------------------------
+
+type Run = {
+  id: string;
+  ticket_id: string;
+  kind: string;
+  model: string;
+  state: string;
+  cost_usd: number;
+  session_id?: string | null;
+  error?: string;
+};
+
+function fakeDb(settings: () => RunnerSettings) {
+  const tickets = new Map<string, TicketRow>();
+  const messages: TicketMessage[] = [];
+  const runs: Run[] = [];
+  const uploads: string[] = [];
+  let n = 0;
+
+  function addTicket(id: string, number: number, title = "Lihavoi numero") {
+    tickets.set(id, {
+      ...NO_CLAUDE,
+      id,
+      number,
+      title,
+      project_id: "p1",
+      description: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Tee se." }] }] },
+      checklist: [],
+      feature_id: null,
+      branch: null,
+      claude_state: "running",
+      claude_model: "claude-haiku-5-5",
+      claude_cost_cap: 10,
+      claude_session_id: null,
+      claude_requested_at: null,
+      claude_heartbeat_at: null,
+    } as unknown as TicketRow);
+  }
+
+  const db: Db = {
+    pendingRequests: async () => [],
+    claim: async () => true,
+    async setTicket(id, patch) {
+      Object.assign(tickets.get(id)!, patch);
+    },
+    async loadTicketContext(id): Promise<TicketContext> {
+      const ticket = tickets.get(id)!;
+      return {
+        ticket: { ...ticket },
+        key: `SUP-${ticket.number}`,
+        project: { id: "p1", key: "SUP", name: "Superpörssi", description: "" },
+        settings: settings(),
+        feature: null,
+        checklist: [],
+        messages: messages.filter((m) => m.ticket_id === id),
+        spent: runs.filter((r) => r.ticket_id === id).reduce((s, r) => s + r.cost_usd, 0),
+        runCosts: runs.filter((r) => r.ticket_id === id).map((r) => ({ session_id: r.session_id ?? null, cost_usd: r.cost_usd })),
+      };
+    },
+    async startRun(ticketId, kind, model) {
+      const id = `run${++n}`;
+      runs.push({ id, ticket_id: ticketId, kind, model, state: "running", cost_usd: 0 });
+      return id;
+    },
+    async finishRun(runId, patch) {
+      Object.assign(runs.find((r) => r.id === runId)!, patch);
+    },
+    heartbeat: async () => {},
+    async addMessage(ticketId, author, body, report) {
+      messages.push({
+        id: `m${++n}`,
+        ticket_id: ticketId,
+        author,
+        body,
+        report: report ?? null,
+        created_at: new Date(Date.now() + n).toISOString(),
+      });
+    },
+    async uploadImage(localPath) {
+      uploads.push(localPath);
+      return `owner/claude/${uploads.length}.png`;
+    },
+    async downloadImage(_path, dest) {
+      writeFileSync(dest, "png");
+    },
+    staleTickets: async () => [],
+    failOpenRuns: async () => {},
+    ownerEmail: async () => "dev@example.com",
+  };
+
+  const developerSays = (ticketId: string, body: string) =>
+    messages.push({ id: `m${++n}`, ticket_id: ticketId, author: "developer", body, report: null, created_at: new Date().toISOString() });
+
+  return { db, tickets, messages, runs, uploads, addTicket, developerSays };
+}
+
+// ---------------------------------------------------------------------------
+// Fake Claude: a queue of scripted turns
+// ---------------------------------------------------------------------------
+
+type Call = { cwd: string; args: string[]; prompt: string; env: Record<string, string> };
+type Turn = (call: Call) => Partial<ClaudeResult> | void;
+
+const REPORT: ParsedReport = {
+  brief: "Tehty.",
+  problems: [],
+  how_to_test: ["Avaa kortti"],
+  screenshots: [],
+  question: null,
+  destructive: [],
+};
+
+function fakeClaude() {
+  const turns: Turn[] = [];
+  const calls: Call[] = [];
+  const claude: RunClaude = async (o) => {
+    const call = { cwd: o.cwd, args: o.args, prompt: o.prompt, env: o.env };
+    calls.push(call);
+    const turn = turns.shift();
+    const extra = turn?.(call) ?? {};
+    return {
+      ok: true,
+      sessionId: "sess-1",
+      report: REPORT,
+      usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 0.5 },
+      stop: "done",
+      resetsAt: null,
+      error: "",
+      ...extra,
+    } as ClaudeResult;
+  };
+  return { claude, calls, turns };
+}
+
+const commits = (files: Record<string, string>): Turn => (call) => {
+  for (const [file, content] of Object.entries(files)) commitFile(call.cwd, file, content);
+};
+
+// ---------------------------------------------------------------------------
+
+describe("jobs", () => {
+  let repos: ReturnType<typeof makeRepos>;
+  let home: string;
+  let applyLog: string;
+  let settings: RunnerSettings;
+  let fake: ReturnType<typeof fakeDb>;
+  let ai: ReturnType<typeof fakeClaude>;
+  let deps: JobDeps;
+  const signal = new AbortController().signal;
+
+  beforeEach(() => {
+    repos = makeRepos();
+    home = mkdtempSync(join(repos.root, "home-"));
+    applyLog = join(repos.root, "applied.log");
+    writeFileSync(join(repos.source, ".env.local"), "PUBLIC=1\nSECRET=s3cret\n");
+    settings = {
+      ...RUNNER_DEFAULTS,
+      local_folder: repos.source,
+      check_commands: ["true"],
+      preview_command: SERVER,
+      preview_path: "/projects",
+      migrations_folder: "supabase/migrations",
+      migration_apply_command: `echo start {file} >> ${applyLog}; sleep 0.3; echo end {file} >> ${applyLog}`,
+      secrets_file: ".env.local",
+      secret_vars: ["SECRET"],
+    };
+    fake = fakeDb(() => settings);
+    fake.addTicket("t1", 1);
+    ai = fakeClaude();
+    const cfg: RunnerConfig = {
+      supabaseUrl: "x",
+      secretKey: "x",
+      ownerId: "o",
+      home,
+      runLimit: 6,
+      previewLimit: 4,
+      portRange: [3150, 3159],
+    };
+    deps = {
+      db: fake.db,
+      cfg,
+      claude: ai.claude,
+      previews: new Previews(cfg),
+      now: () => new Date(2026, 11, 14, 10, 0),
+      selfDir: SELF,
+    };
+  });
+  afterEach(() => deps.previews.stopAll());
+
+  const ticket = (id = "t1") => fake.tickets.get(id)!;
+  const worktree = (n = 1) => join(home, "worktrees", "SUP", `SUP-${n}`);
+  const lastReport = (id = "t1"): ClaudeReport =>
+    fake.messages.filter((m) => m.ticket_id === id && m.report).at(-1)!.report!;
+
+  it("first run ends in review with report, checks and preview port", async () => {
+    ai.turns.push((call) => {
+      commitFile(call.cwd, "src/card.ts", "bold");
+      mkdirSync(join(call.cwd, ".claude-shots"), { recursive: true });
+      writeFileSync(join(call.cwd, ".claude-shots", "card.png"), "png");
+      return { report: { ...REPORT, screenshots: [{ file: ".claude-shots/card.png", caption: "Kortti" }] } };
+    });
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("review");
+    expect(ticket().branch).toBe("claude/SUP-1-lihavoi-numero");
+    expect(ticket().claude_session_id).toBe("sess-1");
+    const report = lastReport();
+    expect(report.checks).toEqual([{ command: "true", ok: true, output_tail: "" }]);
+    expect(report.screenshots).toEqual([{ path: "owner/claude/1.png", caption: "Kortti" }]);
+    expect(report.preview_path).toBe("/projects");
+    expect(report.migration_sql).toBeNull();
+    expect(ticket().preview_port).toBeGreaterThanOrEqual(3150);
+    expect(fake.runs[0]).toMatchObject({ kind: "build", state: "succeeded", cost_usd: 0.5 });
+    // Budget passed to Claude is cap − spent.
+    expect(ai.calls[0].args.join(" ")).toContain("--max-budget-usd 10.00");
+    expect(ai.calls[0].prompt).toContain("SUP-1");
+  });
+
+  it("report with a question → needs_input/question, preview stopped", async () => {
+    ai.turns.push(() => ({ report: { ...REPORT, question: "Kumpi väri?" } }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "question", preview_port: null });
+    expect(deps.previews.running()).toEqual([]);
+  });
+
+  it("new migration file → needs_input/migration with its SQL", async () => {
+    ai.turns.push(commits({ "supabase/migrations/002_add.sql": "alter table a add column b int;\n" }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "migration" });
+    expect(lastReport().migration_sql).toContain("alter table a add column b int;");
+    expect(lastReport().migration_sql).toContain("002_add.sql");
+    expect(deps.previews.running()).toEqual([]);
+  });
+
+  it("skips the migration gate when the project has no migrations folder", async () => {
+    settings.migrations_folder = "";
+    ai.turns.push(commits({ "supabase/migrations/002_add.sql": "x" }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("review");
+  });
+
+  it("worktree env file has no secret vars; preview env has them", async () => {
+    await buildJob(deps, "t1", signal);
+    const envFile = readFileSync(join(worktree(), ".env.local"), "utf8");
+    expect(envFile).toContain("PUBLIC");
+    expect(envFile).not.toContain("SECRET");
+    expect(ai.calls[0].env.SECRET).toBeUndefined();
+    expect(JSON.stringify(ai.calls[0].env)).not.toContain("s3cret");
+    const res = await fetch(`http://localhost:${ticket().preview_port}/`);
+    expect(await res.text()).toBe("s3cret");
+  });
+
+  it("usage limit → queued with paused_until, run finished, not failed", async () => {
+    const resetsAt = new Date(2026, 11, 14, 15, 45);
+    ai.turns.push(() => ({ ok: false, stop: "usage_limit", resetsAt, report: null }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket()).toMatchObject({ claude_state: "queued", claude_request: "run" });
+    expect(ticket().claude_paused_until).toBe(resetsAt.toISOString());
+    expect(fake.runs[0].state).not.toBe("running");
+    expect(fake.runs[0].state).not.toBe("failed");
+  });
+
+  it("budget hit → failed 'Kustannusraja täyttyi', branch kept", async () => {
+    ai.turns.push(() => ({ ok: false, stop: "budget", report: null, error: "Kustannusraja täyttyi" }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket()).toMatchObject({ claude_state: "failed", claude_error: "Kustannusraja täyttyi" });
+    expect(git(repos.source, "branch", "--list", "claude/SUP-1-lihavoi-numero")).not.toBe("");
+    expect(fake.runs[0].state).toBe("failed");
+  });
+
+  it("does not start Claude when the cap is already spent", async () => {
+    ai.turns.push(() => ({ usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 10 } }));
+    await buildJob(deps, "t1", signal);
+    fake.developerSays("t1", "Lisää");
+    await buildJob(deps, "t1", signal);
+    expect(ai.calls).toHaveLength(1);
+    expect(ticket()).toMatchObject({ claude_state: "failed", claude_error: "Kustannusraja täyttyi" });
+  });
+
+  it("reply resumes with the stored session id", async () => {
+    await buildJob(deps, "t1", signal);
+    fake.developerSays("t1", "Tee siitä punainen");
+    // A resumed session reports its cumulative cost; the run records only its share.
+    ai.turns.push(() => ({ usage: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 1.25 } }));
+    await buildJob(deps, "t1", signal);
+    expect(fake.runs[1].cost_usd).toBeCloseTo(0.75);
+    expect(ai.calls[1].args.join(" ")).toContain("--resume sess-1");
+    expect(ai.calls[1].prompt).toContain("Tee siitä punainen");
+    expect(fake.runs[1].kind).toBe("followup");
+    expect(ai.calls[1].args.join(" ")).toContain("--max-budget-usd 9.50");
+  });
+
+  it("applies only the ticket's own migration file", async () => {
+    fake.addTicket("t2", 2, "Toinen");
+    ai.turns.push(commits({ "supabase/migrations/002_one.sql": "one" }));
+    await buildJob(deps, "t1", signal);
+    ai.turns.push(commits({ "supabase/migrations/003_two.sql": "two" }));
+    await buildJob(deps, "t2", signal);
+    await applyMigrationJob(deps, "t1", signal);
+    const log = readFileSync(applyLog, "utf8");
+    expect(log).toContain(join(worktree(1), "supabase/migrations/002_one.sql"));
+    expect(log).not.toContain("003_two.sql");
+    expect(log).not.toContain("001_init.sql");
+    expect(fake.messages.some((m) => m.ticket_id === "t1" && m.body === `${MIGRATION_APPLIED}supabase/migrations/002_one.sql`)).toBe(true);
+  });
+
+  it("serialises migration approvals per project", async () => {
+    fake.addTicket("t2", 2, "Toinen");
+    ai.turns.push(commits({ "supabase/migrations/002_one.sql": "one" }));
+    await buildJob(deps, "t1", signal);
+    ai.turns.push(commits({ "supabase/migrations/003_two.sql": "two" }));
+    await buildJob(deps, "t2", signal);
+    await Promise.all([applyMigrationJob(deps, "t1", signal), applyMigrationJob(deps, "t2", signal)]);
+    const lines = readFileSync(applyLog, "utf8").trim().split("\n").map((l) => l.split(" ")[0]);
+    expect(lines).toEqual(["start", "end", "start", "end"]);
+    expect(migrationLocks.size).toBe(0);
+  });
+
+  it("after migration → follow-up run → review", async () => {
+    ai.turns.push(commits({ "supabase/migrations/002_one.sql": "one" }));
+    await buildJob(deps, "t1", signal);
+    await applyMigrationJob(deps, "t1", signal);
+    expect(ai.calls[1].prompt).toMatch(/migration .*applied/i);
+    expect(ai.calls[1].args.join(" ")).toContain("--resume sess-1");
+    expect(ticket().claude_state).toBe("review");
+    expect(lastReport().migration_sql).toContain("one");
+  });
+
+  it("a failing apply command → needs_input/migration with the output", async () => {
+    settings.migration_apply_command = "echo nope >&2; exit 1";
+    ai.turns.push(commits({ "supabase/migrations/002_one.sql": "one" }));
+    await buildJob(deps, "t1", signal);
+    await applyMigrationJob(deps, "t1", signal);
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "migration" });
+    expect(fake.messages.at(-1)!.body).toContain("nope");
+    expect(ai.calls).toHaveLength(1);
+  });
+
+  it("merge: rebases, rechecks, pushes, removes worktree, state merged", async () => {
+    ai.turns.push(commits({ "src/card.ts": "bold" }));
+    await buildJob(deps, "t1", signal);
+    advanceMain(repos, "other.txt", "x"); // main moved on, no conflict
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "merged", preview_port: null });
+    expect(git(repos.origin, "show", "main:src/card.ts")).toBe("bold");
+    expect(git(repos.origin, "show", "main:other.txt")).toBe("x");
+    expect(existsSync(worktree())).toBe(false);
+    expect(git(repos.source, "branch", "--list", "claude/*")).toBe("");
+    expect(fake.messages.at(-1)!.body).toMatch(/^Yhdistetty mainiin [0-9a-f]+/);
+    // The developer's checkout is untouched.
+    expect(git(repos.source, "branch", "--show-current")).toBe("my-work");
+  });
+
+  it("conflict → merge_conflict, nothing pushed", async () => {
+    ai.turns.push(commits({ "README.md": "from claude\n" }));
+    await buildJob(deps, "t1", signal);
+    advanceMain(repos, "README.md", "from main\n");
+    const before = git(repos.origin, "rev-parse", "main");
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "merge_conflict" });
+    expect(git(repos.origin, "rev-parse", "main")).toBe(before);
+    expect(fake.messages.at(-1)!.body).toContain("README.md");
+    expect(existsSync(worktree())).toBe(true);
+  });
+
+  it("failing check → checks_failed, nothing pushed", async () => {
+    ai.turns.push(commits({ "src/card.ts": "bold" }));
+    await buildJob(deps, "t1", signal);
+    settings.check_commands = ["echo broken; exit 1"];
+    const before = git(repos.origin, "rev-parse", "main");
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "checks_failed" });
+    expect(git(repos.origin, "rev-parse", "main")).toBe(before);
+    expect(fake.messages.at(-1)!.body).toContain("broken");
+  });
+
+  it("reject removes worktree and branch, state cancelled", async () => {
+    await buildJob(deps, "t1", signal);
+    await rejectJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "cancelled", preview_port: null });
+    expect(existsSync(worktree())).toBe(false);
+    expect(git(repos.source, "branch", "--list", "claude/*")).toBe("");
+    expect(deps.previews.running()).toEqual([]);
+  });
+
+  it("preview request restarts the preview for a ticket in review", async () => {
+    await buildJob(deps, "t1", signal);
+    deps.previews.stopAll();
+    await fake.db.setTicket("t1", { preview_port: null });
+    await previewJob(deps, "t1");
+    expect(ticket().preview_port).not.toBeNull();
+    expect(await (await fetch(`http://localhost:${ticket().preview_port}/`)).text()).toBe("s3cret");
+  });
+});
