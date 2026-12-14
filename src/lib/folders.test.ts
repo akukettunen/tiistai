@@ -35,6 +35,10 @@ describe("reposFromListing", () => {
     expect(repos.map((r) => r.name)).not.toContain("gone");
   });
 
+  it("a folder that is itself a repo stays one repo, even with a nested repo inside", () => {
+    expect(reposFromListing({ ...listing, is_repo: true }, [])).toEqual([]);
+  });
+
   it("a folder with no repos inside is not a folder of repos", () => {
     expect(reposFromListing({ ...listing, folders: [listing.folders[3]] }, [])).toEqual([]);
   });

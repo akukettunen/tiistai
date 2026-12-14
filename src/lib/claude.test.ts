@@ -119,6 +119,18 @@ describe("repos of a project", () => {
     ]);
   });
 
+  it("the runner ignores repo names that are not a plain folder name, and duplicates", () => {
+    const s = parseRunnerSettings({
+      local_folder: "/Users/a/sp",
+      repos: [{ name: ".." }, { name: "a/b" }, { name: ".hidden" }, { name: "web" }, { name: "web", base_branch: "x" }],
+    });
+    expect(s.repos.map((r) => [r.name, r.base_branch])).toEqual([["web", "main"]]);
+  });
+
+  it("a multi-repo project without a folder has no repos to work on", () => {
+    expect(repoUnits({ ...multi, local_folder: "" })).toEqual([]);
+  });
+
   it("settings problems name the repo", () => {
     expect(
       runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "backend", preview_command: "npm run dev" }] }),

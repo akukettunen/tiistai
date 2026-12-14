@@ -188,17 +188,23 @@ const repoSchema = z.object({
   secret_vars: strings,
 });
 
-/** Repos with a name, each with defaults for anything missing; the rest dropped. */
+/** A repo's folder name: one visible path segment. */
+export const REPO_NAME = /^[^/.][^/]*$/;
+
+/** Repos with a plain folder name, each with defaults for anything missing; the rest and duplicates dropped. */
 const reposSchema = z
   .array(z.unknown())
   .catch([])
-  .transform((items) =>
-    items.flatMap((item) => {
+  .transform((items) => {
+    const seen = new Set<string>();
+    return items.flatMap((item) => {
       const input = item && typeof item === "object" && !Array.isArray(item) ? item : {};
       const parsed = repoSchema.safeParse({ ...REPO_DEFAULTS, ...input });
-      return parsed.success ? [parsed.data] : [];
-    }),
-  );
+      if (!parsed.success || !REPO_NAME.test(parsed.data.name) || seen.has(parsed.data.name)) return [];
+      seen.add(parsed.data.name);
+      return [parsed.data];
+    });
+  });
 
 const settingsSchema = z.object({
   local_folder: str(RUNNER_DEFAULTS.local_folder),
@@ -224,8 +230,15 @@ export function isMultiRepo(s: Pick<RunnerSettings, "repos">): boolean {
 /** The repos the runner works with: the folder itself, or the project's enabled repos inside it. */
 export function repoUnits(s: RunnerSettings): RepoUnit[] {
   if (!isMultiRepo(s)) return [{ ...singleRepo(s), dir: s.local_folder }];
+  return allRepoUnits(s).filter((r) => r.enabled);
+}
+
+/** Every repo of a multi-repo project, switched on or not (for cleanup and secrets); [] without a folder. */
+export function allRepoUnits(s: RunnerSettings): RepoUnit[] {
   const folder = s.local_folder.replace(/\/+$/, "");
-  return s.repos.filter((r) => r.enabled).map((r) => ({ ...r, dir: `${folder}/${r.name}` }));
+  if (!folder) return [];
+  if (!isMultiRepo(s)) return [{ ...singleRepo(s), dir: folder }];
+  return s.repos.filter((r) => REPO_NAME.test(r.name)).map((r) => ({ ...r, dir: `${folder}/${r.name}` }));
 }
 
 /** A single-repo project's top-level settings as its one repo. */
@@ -275,7 +288,7 @@ export function runnerSettingsProblem(s: RunnerSettings): string | null {
   }
   if (!isMultiRepo(s)) return repoProblem(singleRepo(s));
   for (const repo of s.repos) {
-    if (!/^[^/.][^/]*$/.test(repo.name)) return `"${repo.name}" ei kelpaa repon kansioksi: anna kansion nimi.`;
+    if (!REPO_NAME.test(repo.name)) return `"${repo.name}" ei kelpaa repon kansioksi: anna kansion nimi.`;
     const problem = repoProblem(repo);
     if (problem) return `${repo.name}: ${problem}`;
   }

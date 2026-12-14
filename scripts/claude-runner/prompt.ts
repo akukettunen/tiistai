@@ -128,7 +128,16 @@ export function buildPrompt(ctx: TicketContext, opts: PromptOptions): string {
   return parts.join("\n\n");
 }
 
-export function followUpPrompt(kind: "reply" | "after_migration" | "fix_conflict", body: string, base = "main"): string {
+export function followUpPrompt(
+  kind: "reply" | "after_migration" | "fix_conflict",
+  body: string,
+  base = "main",
+  repos?: { name: string; base_branch: string }[],
+): string {
+  if (kind === "fix_conflict" && repos) {
+    const branches = repos.map((r) => `    ${r.name}/ → origin/${r.base_branch}`).join("\n");
+    return `Merging stopped:\n\n${body}\n\nFix it in the repo the message names: cd into that repo, \`git fetch origin\`, rebase on its own deploy branch, resolve conflicts keeping both intents, run its checks and commit. Deploy branches:\n${branches}\nThen end with a new structured report. Do not push.`;
+  }
   switch (kind) {
     case "reply":
       return `The developer replied on the ticket:\n\n${body}\n\nContinue on the same branch under the same rules, then end with a new structured report.`;

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -686,5 +686,70 @@ describe("jobs in a folder of repos", () => {
     await buildJob(deps, "t1", signal);
     expect(ticket().claude_state).toBe("failed");
     expect(ticket().claude_error).toBe(NOT_A_REPO);
+  });
+
+  it("a push refused for another reason than a moved branch stops at once and says what is already merged", async () => {
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    const hookLog = join(product.root, "hook.log");
+    const hook = join(product.origins.web, "hooks", "pre-receive");
+    writeFileSync(hook, `#!/bin/sh\necho refused >> ${hookLog}\necho "protected branch" >&2\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "checks_failed" });
+    const said = runnerSaid().at(-1)!;
+    expect(said).toContain("Jo yhdistetty: backend → main");
+    expect(said).toContain("web");
+    expect(said).toContain("protected branch");
+    expect(readFileSync(hookLog, "utf8").trim().split("\n")).toEqual(["refused"]);
+  });
+
+  it("a push that cannot even reach origin is found before anything is pushed", async () => {
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    git(join(ticketDir(), "web"), "config", "remote.origin.pushurl", join(product.root, "nowhere.git"));
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "checks_failed" });
+    expect(runnerSaid().at(-1)).toContain("web");
+    expect(lastSubject(product.origins.backend)).toBe("README.md");
+  });
+
+  it("files only install wrote do not make a repo changed", async () => {
+    settings.repos[1].install_command = "echo lock > package-lock.json";
+    ai.turns.push((call) => commitFile(join(call.cwd, "web"), "src/card.ts", "no ads"));
+    await buildJob(deps, "t1", signal);
+    expect(lastReport().changed_repos).toEqual([{ name: "web", base_branch: "main" }]);
+    expect(git(join(ticketDir(), "backend"), "log", "-1", "--format=%s")).toBe("README.md");
+  });
+
+  it("a repo switched off after Claude changed it blocks the merge; reject still cleans it up", async () => {
+    ai.turns.push((call) => commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads"));
+    await buildJob(deps, "t1", signal);
+    settings.repos[0].enabled = false;
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "checks_failed" });
+    expect(runnerSaid().at(-1)).toContain("web");
+    expect(lastSubject(product.origins.web)).toBe("README.md");
+    await rejectJob(deps, "t1");
+    expect(git(join(product.folder, "web"), "branch", "--list", "claude/*")).toBe("");
+    expect(git(join(product.folder, "web"), "worktree", "list").split("\n")).toHaveLength(1);
+  });
+
+  it("after a failed merge Claude is told which repo to fix and on which branch", async () => {
+    settings.repos[1].base_branch = "main";
+    ai.turns.push((call) => commitFile(join(call.cwd, "web"), "src/card.ts", "no ads"));
+    await buildJob(deps, "t1", signal);
+    settings.repos[0].check_commands = ["false"];
+    await mergeJob(deps, "t1");
+    fake.developerSays("t1", "korjaa");
+    await buildJob(deps, "t1", signal);
+    expect(ai.calls[1].prompt).toContain("web/");
+    expect(ai.calls[1].prompt).toContain("cd into");
   });
 });

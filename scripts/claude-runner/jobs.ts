@@ -12,6 +12,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, 
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   MIGRATION_APPLIED,
+  REPO_DEFAULTS,
+  allRepoUnits,
   appliedMigrations,
   branchName,
   isMultiRepo,
@@ -136,6 +138,20 @@ function processEnv(units: RepoUnit[]): Record<string, string> {
   return env;
 }
 
+/**
+ * Everything that may hold project secrets: every repo, switched on or not,
+ * and the top-level fields (left over when a project became multi-repo).
+ */
+function secretHolders(settings: RunnerSettings): RepoUnit[] {
+  const topLevel: RepoUnit = {
+    ...REPO_DEFAULTS,
+    dir: settings.local_folder,
+    secrets_file: settings.secrets_file,
+    secret_vars: settings.secret_vars,
+  };
+  return [topLevel, ...allRepoUnits(settings)];
+}
+
 /** The repo whose app the ticket's preview runs: the first with a preview command. */
 function previewUnit(units: RepoUnit[]): RepoUnit | null {
   return units.find((u) => u.preview_command) ?? null;
@@ -230,6 +246,32 @@ async function commitLeftovers(worktree: string, key: string) {
   await git(worktree, "-c", "user.name=Claude", "-c", "user.email=noreply@anthropic.com", "commit", "-q", "-m", `${key}: keskeneräiset muutokset`);
 }
 
+/**
+ * Commits what Claude left uncommitted. With several repos, only in repos
+ * Claude committed to: a repo with nothing but stray files (a lockfile the
+ * install rewrote) is not made "changed"; its files are only reported.
+ */
+async function commitClaudeWork(ctx: TicketContext, ticketDir: string, units: RepoUnit[]): Promise<string[]> {
+  if (!isMultiRepo(ctx.settings)) {
+    await commitLeftovers(worktreeOf(ticketDir, units[0]), ctx.key);
+    return [];
+  }
+  const notes: string[] = [];
+  for (const unit of units) {
+    const worktree = worktreeOf(ticketDir, unit);
+    if (await hasCommitsAhead(worktree, unit.base_branch)) {
+      await commitLeftovers(worktree, ctx.key);
+      continue;
+    }
+    const stray = await git(worktree, "status", "--porcelain");
+    if (stray) {
+      const files = stray.split("\n").map((line) => line.slice(3));
+      notes.push(`${unit.name}: muutoksia, joita ei commitoitu eikä yhdistetä (${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}).`);
+    }
+  }
+  return notes;
+}
+
 /** The repos the branch changes. With one repo, always that repo (as before). */
 async function changedUnits(ctx: TicketContext, ticketDir: string, units: RepoUnit[]): Promise<RepoUnit[]> {
   if (!isMultiRepo(ctx.settings)) return units;
@@ -266,9 +308,9 @@ async function migrationFiles(ticketDir: string, units: RepoUnit[]): Promise<{ u
   return found;
 }
 
-/** Removes every repo's worktree and branch, and the ticket's folder. */
-async function removeAll(ctx: TicketContext, ticketDir: string, units: RepoUnit[]) {
-  for (const unit of units) {
+/** Removes every repo's worktree and branch (switched off or not), and the ticket's folder. */
+async function removeAll(ctx: TicketContext, ticketDir: string) {
+  for (const unit of allRepoUnits(ctx.settings)) {
     if (existsSync(join(unit.dir, ".git"))) await removeWorktree(unit.dir, worktreeOf(ticketDir, unit), branchOf(ctx));
   }
   if (isMultiRepo(ctx.settings)) rmSync(ticketDir, { recursive: true, force: true });
@@ -402,7 +444,8 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
   const port = await startPreview(deps, ctx, ticketDir, units);
 
   // Claude's environment: no project secrets; the screenshot command on PATH.
-  const env = { ...processEnv(units), ...NO_PUSH };
+  const holders = secretHolders(settings);
+  const env = { ...processEnv(holders), ...NO_PUSH };
   if (port) {
     env.PATH = `${screenshotBin(deps, runDir)}:${env.PATH ?? ""}`;
     env.TIISTAI_PREVIEW = `http://localhost:${port}`;
@@ -416,16 +459,22 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
       settings.local_folder,
       join(deps.cfg.home, "config.env"),
       runDir,
-      ...units.map((u) => secretsPath(u) ?? ""),
+      ...holders.map((u) => secretsPath(u) ?? ""),
     ].filter(Boolean),
-    applyCommand: units.find((u) => u.migration_apply_command)?.migration_apply_command ?? "",
+    applyCommands: allRepoUnits(settings).map((u) => u.migration_apply_command).filter(Boolean),
+    baseBranches: [...new Set(allRepoUnits(settings).map((u) => u.base_branch))],
   });
 
   const sessionId = ticket.claude_session_id;
   const reply = followUp ?? (sessionId ? followUpFor(ctx) : null);
   const prompt =
     reply && sessionId
-      ? followUpPrompt(reply.kind, reply.body, units[0].base_branch)
+      ? followUpPrompt(
+          reply.kind,
+          reply.body,
+          units[0].base_branch,
+          multi ? units.map((u) => ({ name: u.name, base_branch: u.base_branch })) : undefined,
+        )
       : buildPrompt(ctx, {
           imageFiles: images,
           screenshotCommand: port ? "tiistai-shot" : null,
@@ -508,7 +557,7 @@ async function report(
 ) {
   const ticketId = ctx.ticket.id;
   const parsed = result.report!;
-  for (const unit of units) await commitLeftovers(worktreeOf(ticketDir, unit), ctx.key);
+  const strayNotes = await commitClaudeWork(ctx, ticketDir, units);
 
   const changed = await changedUnits(ctx, ticketDir, units);
   const checks = await checkUnits(ctx, ticketDir, changed);
@@ -531,7 +580,7 @@ async function report(
 
   const full: ClaudeReport = {
     brief: parsed.brief,
-    problems: parsed.problems,
+    problems: [...parsed.problems, ...strayNotes],
     how_to_test: parsed.how_to_test,
     screenshots,
     checks,
@@ -639,6 +688,19 @@ async function merge(deps: JobDeps, ctx: TicketContext) {
   await deps.db.setTicket(ticketId, { preview_port: null });
   if (!existsSync(ticketDir)) return fail(deps, ticketId, "Tiketin työkopiota ei löydy.");
 
+  if (multi) {
+    const off = allRepoUnits(ctx.settings).filter((u) => !u.enabled);
+    const offChanged = await changedUnits(ctx, ticketDir, off);
+    if (offChanged.length) {
+      const names = offChanged.map((u) => u.name).join(", ");
+      return needsInput(
+        deps,
+        ticketId,
+        "checks_failed",
+        `Claude muutti repoa ${names}, mutta se on nyt pois päältä projektin asetuksissa. Ota se takaisin käyttöön ja yhdistä, tai hylkää tiketti.`,
+      );
+    }
+  }
   const changed = await changedUnits(ctx, ticketDir, units);
   if (changed.length === 0) return needsInput(deps, ticketId, "checks_failed", "Mikään repo ei muuttunut: yhdistettävää ei ole.");
   // Repos with migrations first: the database side lands before the apps that use it.
@@ -665,20 +727,37 @@ async function merge(deps: JobDeps, ctx: TicketContext) {
     const checks = await checkUnits(ctx, ticketDir, todo);
     if (checks.some((c) => !c.ok)) return needsInput(deps, ticketId, "checks_failed", `${pushedNote(pushed)}${failedChecksMessage(checks)}`);
 
+    // Every repo must be able to take its push before any is pushed (access, network, a missing origin).
     let moved = false;
+    for (const unit of todo) {
+      const trial = await pushToBase(worktreeOf(ticketDir, unit), unit.base_branch, { dryRun: true });
+      if (trial.moved) {
+        lastPush = trial.output;
+        moved = true;
+        break;
+      }
+      if (!trial.ok) {
+        return needsInput(deps, ticketId, "checks_failed", `${pushedNote(pushed)}${label(unit)}Pushaus ei onnistu:\n${tail(trial.output)}`);
+      }
+    }
+    if (moved) continue;
+
     for (const unit of todo) {
       const worktree = worktreeOf(ticketDir, unit);
       const result = await pushToBase(worktree, unit.base_branch);
-      if (!result.ok) {
+      if (result.moved) {
         lastPush = result.output;
         moved = true;
         break;
+      }
+      if (!result.ok) {
+        return needsInput(deps, ticketId, "checks_failed", `${pushedNote(pushed)}${label(unit)}Pushaus hylättiin:\n${tail(result.output)}`);
       }
       pushed.push({ unit, sha: await headSha(worktree) });
     }
     if (moved) continue;
 
-    await removeAll(ctx, ticketDir, units);
+    await removeAll(ctx, ticketDir);
     await deps.db.setTicket(ticketId, {
       claude_state: "merged",
       claude_input_kind: null,
@@ -712,7 +791,7 @@ export function rejectJob(deps: JobDeps, ticketId: string): Promise<void> {
   return guarded(deps, ticketId, async () => {
     const ctx = await deps.db.loadTicketContext(ticketId);
     await deps.previews.stop(ticketId);
-    if (ctx.settings.local_folder) await removeAll(ctx, ticketDirOf(deps, ctx), repoUnits(ctx.settings));
+    if (ctx.settings.local_folder) await removeAll(ctx, ticketDirOf(deps, ctx));
     await deps.db.setTicket(ticketId, {
       claude_state: "cancelled",
       claude_input_kind: null,

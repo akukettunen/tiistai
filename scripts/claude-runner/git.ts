@@ -81,9 +81,20 @@ export async function rebaseOnBase(
   return { ok: false, conflict: files ? `Ristiriita: ${files.split("\n").join(", ")}` : rebased.output };
 }
 
-/** Pushes HEAD to origin/<base> as a fast-forward. Never forces. */
-export async function pushToBase(worktree: string, base: string): Promise<{ ok: boolean; output: string }> {
-  return gitOk(worktree, "push", "origin", `HEAD:refs/heads/${base}`);
+/**
+ * Pushes HEAD to origin/<base> as a fast-forward. Never forces. `moved` is a
+ * refusal because <base> moved on (worth rebasing and trying again); any other
+ * refusal (no access, protected branch, network) is not. `dryRun` checks that
+ * origin can be reached and would take the push, without pushing.
+ */
+export async function pushToBase(
+  worktree: string,
+  base: string,
+  options: { dryRun?: boolean } = {},
+): Promise<{ ok: boolean; output: string; moved: boolean }> {
+  const args = ["push", ...(options.dryRun ? ["--dry-run"] : []), "origin", `HEAD:refs/heads/${base}`];
+  const result = await gitOk(worktree, ...args);
+  return { ...result, moved: !result.ok && /\((non-fast-forward|fetch first)\)/.test(result.output) };
 }
 
 export async function headSha(worktree: string): Promise<string> {

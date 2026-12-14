@@ -119,5 +119,9 @@ export async function listFolders(home: string, path: string, options: Options =
     }
     folders.push(child);
   }
-  return { home: root, path: target, parent: target === root ? null : dirname(target), folders };
+  const isRepo = await stat(join(target, ".git")).then(
+    () => true,
+    () => false,
+  );
+  return { home: root, path: target, parent: target === root ? null : dirname(target), is_repo: isRepo, folders };
 }

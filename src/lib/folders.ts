@@ -21,6 +21,8 @@ export type FolderListing = {
   path: string;
   /** null at the home folder: the picker cannot go higher. */
   parent: string | null;
+  /** The listed folder itself contains `.git` (older runners leave it out). */
+  is_repo?: boolean;
   folders: FolderEntry[];
 };
 
@@ -60,6 +62,7 @@ export function fallsBackToHome(o: { path: string; fromStart: boolean; error: st
  * when it has an origin to push to. No repos inside: [] (the folder is the repo).
  */
 export function reposFromListing(listing: FolderListing, existing: RepoSettings[]): RepoSettings[] {
+  if (listing.is_repo) return [];
   return listing.folders
     .filter((f) => f.is_repo)
     .map(

@@ -11,8 +11,10 @@ export type GuardContext = {
   worktree: string;
   /** Paths Claude must not touch: the project's own folder, the runner's config. */
   forbiddenPaths: string[];
-  /** The project's migration apply command (with {file}). */
-  applyCommand: string;
+  /** Every repo's migration apply command (with {file}). */
+  applyCommands: string[];
+  /** Every repo's deploy branch: Claude does not switch to them. */
+  baseBranches: string[];
 };
 
 export type GuardDecision = { allow: true } | { allow: false; reason: string };
@@ -63,8 +65,15 @@ const BASH_RULES: [RegExp, string][] = [
 
 function bashDecision(command: string, ctx: GuardContext): GuardDecision {
   for (const [pattern, reason] of BASH_RULES) if (pattern.test(command)) return deny(reason);
-  const applyHead = ctx.applyCommand.split("{file}")[0].trim();
-  if (applyHead && command.includes(applyHead)) return deny("Älä aja migraatiota: kehittäjä hyväksyy ensin.");
+  for (const apply of ctx.applyCommands) {
+    const applyHead = apply.split("{file}")[0].trim();
+    if (applyHead && command.includes(applyHead)) return deny("Älä aja migraatiota: kehittäjä hyväksyy ensin.");
+  }
+  for (const base of ctx.baseBranches) {
+    const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const onBase = new RegExp(`\\bgit\\b[^;&|\\n]*\\b(checkout|switch)\\s+(-[a-zA-Z]+\\s+)*${escaped}(\\s|$|[;&|])`);
+    if (onBase.test(command)) return deny("Älä vaihda pohjahaaraan.");
+  }
   for (const token of command.split(/[\s'"=<>|;&()]+/)) {
     if (!token) continue;
     // Relative paths that climb out of the worktree (../../config.env).

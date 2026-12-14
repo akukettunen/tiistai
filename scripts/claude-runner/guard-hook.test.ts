@@ -12,7 +12,8 @@ describe("guard hook", () => {
   const settingsPath = writeRunSettings(runDir, selfDir, {
     worktree: "/w/SUP-1",
     forbiddenPaths: ["/src/superporssi"],
-    applyCommand: "",
+    applyCommands: [],
+    baseBranches: ["main"],
   });
   const command: string = JSON.parse(readFileSync(settingsPath, "utf8")).hooks.PreToolUse[0].hooks[0].command;
 

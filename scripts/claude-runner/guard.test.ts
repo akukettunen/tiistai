@@ -5,7 +5,8 @@ import { guardDecision } from "./guard";
 const ctx = {
   worktree: "/Users/a/.tiistai-runner/worktrees/SUP/SUP-42",
   forbiddenPaths: ["/Users/a/koodi/superporssi", "/Users/a/.tiistai-runner/config.env", `${homedir()}/.tiistai-runner/config.env`],
-  applyCommand: 'psql "$DATABASE_URL" -f {file}',
+  applyCommands: ['psql "$DATABASE_URL" -f {file}', "node scripts/migrate.js {file}"],
+  baseBranches: ["main", "prod"],
 };
 
 const bash = (command: string) => guardDecision("Bash", { command }, ctx);
@@ -21,13 +22,21 @@ describe("guardDecision", () => {
       "git branch -f main HEAD",
       "git -C /other status",
       "git rebase -i HEAD~2",
+      "cd backend && git checkout prod",
+      "git switch -f prod",
     ]) {
       expect(bash(command).allow, command).toBe(false);
     }
   });
 
   it("blocks applying migrations and talking to the database", () => {
-    for (const command of ['psql "$DATABASE_URL" -f x.sql', "npx supabase db push", "supabase migration up", "psql -h db"]) {
+    for (const command of [
+      'psql "$DATABASE_URL" -f x.sql',
+      "npx supabase db push",
+      "supabase migration up",
+      "psql -h db",
+      "cd backend && node scripts/migrate.js m.sql",
+    ]) {
       expect(bash(command).allow, command).toBe(false);
     }
   });

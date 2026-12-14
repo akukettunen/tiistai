@@ -33,6 +33,11 @@ describe("listFolders", () => {
     expect(c).toMatchObject({ is_repo: true, branch: "0123456" });
   });
 
+  it("says whether the listed folder itself is a repo", async () => {
+    expect((await listFolders(home, join(home, "b"))).is_repo).toBe(true);
+    expect((await listFolders(home, join(home, "a"))).is_repo).toBe(false);
+  });
+
   it("says whether a repo has an origin to push to", async () => {
     writeFileSync(join(home, "b/.git/config"), '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@x:y/b.git\n');
     mkdirSync(join(home, "d"));
