@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import {
+  RUNNER_DEFAULTS,
+  allowedRequests,
+  branchName,
+  docToMarkdown,
+  parseRunnerSettings,
+  statusForClaudeState,
+  usagePill,
+  usageTotals,
+} from "./claude";
+
+describe("claude states", () => {
+  it("maps claude states to ticket statuses", () => {
+    expect(statusForClaudeState("queued")).toBe("in_progress");
+    expect(statusForClaudeState("running")).toBe("in_progress");
+    for (const s of ["needs_input", "review", "merging", "failed"] as const)
+      expect(statusForClaudeState(s)).toBe("in_review");
+    expect(statusForClaudeState("merged")).toBe("done");
+    expect(statusForClaudeState("cancelled")).toBeNull();
+  });
+
+  it("allows requests per state", () => {
+    expect(allowedRequests({ claude_state: null, claude_input_kind: null })).toEqual(["run"]);
+    expect(allowedRequests({ claude_state: "queued", claude_input_kind: null })).toEqual(["cancel"]);
+    expect(allowedRequests({ claude_state: "running", claude_input_kind: null })).toEqual(["cancel"]);
+    expect(allowedRequests({ claude_state: "review", claude_input_kind: null }).sort()).toEqual([
+      "merge",
+      "preview",
+      "reject",
+      "run",
+    ]);
+    expect(allowedRequests({ claude_state: "needs_input", claude_input_kind: "migration" }).sort()).toEqual([
+      "apply_migration",
+      "reject",
+      "run",
+    ]);
+    expect(allowedRequests({ claude_state: "needs_input", claude_input_kind: "question" }).sort()).toEqual([
+      "reject",
+      "run",
+    ]);
+    expect(allowedRequests({ claude_state: "merging", claude_input_kind: null })).toEqual([]);
+    expect(allowedRequests({ claude_state: "merged", claude_input_kind: null })).toEqual([]);
+    expect(allowedRequests({ claude_state: "failed", claude_input_kind: null }).sort()).toEqual(["reject", "run"]);
+    expect(allowedRequests({ claude_state: "cancelled", claude_input_kind: null })).toEqual(["run"]);
+  });
+});
+
+describe("runner settings", () => {
+  it("fills runner settings with defaults and survives junk", () => {
+    expect(parseRunnerSettings(null)).toEqual(RUNNER_DEFAULTS);
+    expect(parseRunnerSettings({ local_folder: "/x", default_cost_cap: "lots" }).default_cost_cap).toBe(10);
+    expect(parseRunnerSettings({ local_folder: "/x", default_cost_cap: "lots" }).local_folder).toBe("/x");
+    expect(RUNNER_DEFAULTS).toMatchObject({
+      base_branch: "main",
+      default_model: "claude-sonnet-5-5",
+      default_cost_cap: 10,
+      migrations_folder: "",
+      preview_sign_in: "off",
+      local_folder: "",
+    });
+  });
+});
+
+describe("usage", () => {
+  it("totals usage over runs and formats the pill", () => {
+    const t = usageTotals([
+      { input_tokens: 100_000, output_tokens: 12_000, cache_read_tokens: 300_000, cache_write_tokens: 0, cost_usd: 1.5 },
+      { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 2.7 },
+    ]);
+    expect(t.runs).toBe(2);
+    expect(t.tokens).toBe(412_000);
+    expect(usagePill(t)).toBe("412k tokenia · ≈ $4.20");
+  });
+});
+
+describe("branch names", () => {
+  it("makes branch names", () => {
+    expect(branchName("TII-42", "Lisää ääkköset & muuta!")).toBe("claude/TII-42-lisaa-aakkoset-muuta");
+    expect(branchName("TII-1", "x".repeat(200)).length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("docToMarkdown", () => {
+  it("turns a ticket doc into markdown with images", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Tavoite" }] },
+        {
+          type: "bulletList",
+          content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "a" }] }] }],
+        },
+        { type: "ticketImage", attrs: { path: "owner/abc.png" } },
+      ],
+    };
+    expect(docToMarkdown(doc, (p) => `images/${p.split("/")[1]}`)).toBe("## Tavoite\n\n- a\n\n![](images/abc.png)");
+  });
+});
