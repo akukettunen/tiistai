@@ -10,6 +10,13 @@ import {
   statusForClaudeState,
   usagePill,
   usageTotals,
+  MIGRATION_APPLIED,
+  appliedMigrations,
+  latestReport,
+  previewUrl,
+  previewOpenUrl,
+  type ClaudeReport,
+  type TicketMessage,
 } from "./claude";
 import type { Ticket } from "./projects";
 
@@ -132,6 +139,34 @@ describe("mergeClaudeFields", () => {
   it("returns the same array when nothing changed", () => {
     const list = [base];
     expect(mergeClaudeFields(list, [{ ...base, title: "x" } as Ticket])).toBe(list);
+  });
+});
+
+describe("thread helpers", () => {
+  const msg = (author: TicketMessage["author"], body: string, report: Partial<ClaudeReport> | null = null) =>
+    ({ id: body, ticket_id: "t", author, body, report, created_at: "" }) as TicketMessage;
+
+  it("finds the latest Claude report", () => {
+    const messages = [msg("claude", "a", { brief: "eka" }), msg("developer", "b"), msg("claude", "c", { brief: "toka" }), msg("runner", "d")];
+    expect(latestReport(messages)?.brief).toBe("toka");
+    expect(latestReport([msg("developer", "x")])).toBeNull();
+  });
+
+  it("lists migration files the runner applied", () => {
+    const messages = [msg("runner", `${MIGRATION_APPLIED}a.sql`), msg("runner", "Yhdistetty"), msg("runner", `${MIGRATION_APPLIED}b.sql`)];
+    expect(appliedMigrations(messages)).toEqual(["a.sql", "b.sql"]);
+  });
+
+  it("builds the preview url", () => {
+    expect(previewUrl(3104, "/projects")).toBe("http://localhost:3104/projects");
+    expect(previewUrl(3104, "projects")).toBe("http://localhost:3104/projects");
+  });
+
+  it("goes through the sign-in route when the project signs previews in", () => {
+    expect(previewOpenUrl(3104, "/projects?x=1", "off")).toBe("http://localhost:3104/projects?x=1");
+    expect(previewOpenUrl(3104, "/projects?x=1", "supabase")).toBe(
+      "http://localhost:3104/dev/preview-login?next=%2Fprojects%3Fx%3D1",
+    );
   });
 });
 

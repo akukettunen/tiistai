@@ -244,6 +244,36 @@ export type TicketMessage = {
   created_at: string;
 };
 
+/** The runner's message after applying a migration file: this prefix, then the file name. */
+export const MIGRATION_APPLIED = "Migraatio ajettu: ";
+
+/** The newest Claude report in a thread, or null. */
+export function latestReport(messages: TicketMessage[]): ClaudeReport | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].author === "claude" && messages[i].report) return messages[i].report;
+  }
+  return null;
+}
+
+/** Migration files of this ticket already applied to the database, oldest first. */
+export function appliedMigrations(messages: Pick<TicketMessage, "author" | "body">[]): string[] {
+  return messages
+    .filter((m) => m.author === "runner" && m.body.startsWith(MIGRATION_APPLIED))
+    .map((m) => m.body.slice(MIGRATION_APPLIED.length).trim());
+}
+
+export function previewUrl(port: number, path: string): string {
+  return `http://localhost:${port}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** Where "Avaa esikatselu" goes: straight to the page, or through the dev-only sign-in route. */
+export function previewOpenUrl(port: number, path: string, signIn: RunnerSettings["preview_sign_in"]): string {
+  const page = path.startsWith("/") ? path : `/${path}`;
+  return signIn === "supabase"
+    ? previewUrl(port, `/dev/preview-login?next=${encodeURIComponent(page)}`)
+    : previewUrl(port, page);
+}
+
 /** Ticket fields the runner (or its triggers) change; re-read while Claude works. */
 export const CLAUDE_TICKET_FIELDS = [
   "claude_state",
