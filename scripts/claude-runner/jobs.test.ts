@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   MIGRATION_APPLIED,
   NO_CLAUDE,
+  REPO_DEFAULTS,
   RUNNER_DEFAULTS,
   type ClaudeReport,
   type RunnerSettings,
@@ -13,9 +14,18 @@ import {
 import type { ClaudeResult, ParsedReport, RunClaude } from "./claude-cli";
 import type { RunnerConfig } from "./config";
 import type { Db, TicketContext, TicketRow } from "./db";
-import { applyMigrationJob, buildJob, mergeJob, migrationLocks, previewJob, rejectJob, type JobDeps } from "./jobs";
+import {
+  NOT_A_REPO,
+  applyMigrationJob,
+  buildJob,
+  mergeJob,
+  migrationLocks,
+  previewJob,
+  rejectJob,
+  type JobDeps,
+} from "./jobs";
 import { Previews } from "./previews";
-import { advanceMain, commitFile, git, makeRepos } from "./test-repos";
+import { advanceMain, commitFile, git, lastSubject, makeRepoFolder, makeRepos } from "./test-repos";
 
 const SELF = resolve(__dirname, "../..");
 const SERVER = `node -e "require('http').createServer((q,s)=>s.end(String(process.env.SECRET))).listen(Number(process.argv[1]),'127.0.0.1')" {port}`;
@@ -526,5 +536,155 @@ describe("jobs", () => {
     expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["start", "end", "start", "end"]);
     expect(ticket("t1").claude_state).toBe("merged");
     expect(ticket("t2").claude_state).toBe("merged");
+  });
+});
+
+describe("jobs in a folder of repos", () => {
+  let product: ReturnType<typeof makeRepoFolder>;
+  let home: string;
+  let applyLog: string;
+  let settings: RunnerSettings;
+  let fake: ReturnType<typeof fakeDb>;
+  let ai: ReturnType<typeof fakeClaude>;
+  let deps: JobDeps;
+  const signal = new AbortController().signal;
+
+  beforeEach(() => {
+    product = makeRepoFolder(["backend", "web", "app"]);
+    home = mkdtempSync(join(product.root, "home-"));
+    applyLog = join(product.root, "applied.log");
+    settings = {
+      ...RUNNER_DEFAULTS,
+      local_folder: product.folder,
+      repos: [
+        {
+          ...REPO_DEFAULTS,
+          name: "web",
+          check_commands: ["test -f README.md"],
+          preview_command: SERVER,
+          preview_path: "/cards",
+        },
+        {
+          ...REPO_DEFAULTS,
+          name: "backend",
+          check_commands: ["true"],
+          migrations_folder: "supabase/migrations",
+          migration_apply_command: `echo {file} >> ${applyLog}`,
+        },
+        { ...REPO_DEFAULTS, name: "app", enabled: false },
+      ],
+    };
+    fake = fakeDb(() => settings);
+    fake.addTicket("t1", 3, "Mainokset pois");
+    ai = fakeClaude();
+    const cfg: RunnerConfig = {
+      supabaseUrl: "x",
+      secretKey: "x",
+      ownerId: "o",
+      home,
+      runLimit: 6,
+      previewLimit: 4,
+      portRange: [3160, 3169],
+    };
+    deps = {
+      db: fake.db,
+      cfg,
+      claude: ai.claude,
+      previews: new Previews(cfg),
+      now: () => new Date(2026, 11, 15, 10, 0),
+      selfDir: SELF,
+    };
+  });
+  afterEach(() => deps.previews.stopAll());
+
+  const ticket = () => fake.tickets.get("t1")!;
+  const ticketDir = () => join(home, "worktrees", "SUP", "SUP-3");
+  const lastReport = (): ClaudeReport => fake.messages.filter((m) => m.report).at(-1)!.report!;
+  const runnerSaid = () => fake.messages.filter((m) => m.author === "runner").map((m) => m.body);
+
+  it("Claude works in one folder with a worktree of every enabled repo; the report covers the changed ones", async () => {
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads");
+    });
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("review");
+    expect(ai.calls[0].cwd).toBe(ticketDir());
+    for (const name of ["web", "backend"]) {
+      expect(git(join(ticketDir(), name), "branch", "--show-current")).toBe("claude/SUP-3-mainokset-pois");
+    }
+    expect(existsSync(join(ticketDir(), "app"))).toBe(false);
+    const report = lastReport();
+    expect(report.changed_repos).toEqual([{ name: "web", base_branch: "main" }]);
+    expect(report.checks).toEqual([{ repo: "web", command: "test -f README.md", ok: true, output_tail: "" }]);
+    expect(report.preview_path).toBe("/cards");
+    expect(ticket().preview_port).toBeGreaterThanOrEqual(3160);
+    expect(ai.calls[0].prompt).toContain("backend/ (main)");
+    expect(ai.calls[0].prompt).toContain("web/ (main)");
+    expect(ai.calls[0].prompt).not.toContain("app/");
+  });
+
+  it("merge pushes every changed repo, the migrations repo first, and removes the ticket's folder", async () => {
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    await mergeJob(deps, "t1");
+    expect(ticket().claude_state).toBe("merged");
+    expect(lastSubject(product.origins.web)).toBe("web: no ads");
+    expect(lastSubject(product.origins.backend)).toBe("backend: ads off");
+    expect(runnerSaid().at(-1)).toMatch(/^Yhdistetty: backend → main [0-9a-f]+, web → main [0-9a-f]+$/);
+    expect(existsSync(ticketDir())).toBe(false);
+    expect(git(join(product.folder, "web"), "branch", "--list", "claude/*")).toBe("");
+  });
+
+  it("a failing check in one repo stops the merge before anything is pushed", async () => {
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    settings.repos[0].check_commands = ["false"];
+    await mergeJob(deps, "t1");
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "checks_failed" });
+    expect(runnerSaid().at(-1)).toContain("web");
+    expect(lastSubject(product.origins.web)).toBe("README.md");
+    expect(lastSubject(product.origins.backend)).toBe("README.md");
+  });
+
+  it("a migration in one repo is approved and applied from that repo, recorded with the repo's name", async () => {
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "backend"), "supabase/migrations/002_ads.sql", "alter table a add column ad bool;");
+    });
+    await buildJob(deps, "t1", signal);
+    expect(ticket()).toMatchObject({ claude_state: "needs_input", claude_input_kind: "migration" });
+    expect(lastReport().migration_sql).toContain("-- backend/supabase/migrations/002_ads.sql");
+    await applyMigrationJob(deps, "t1", signal);
+    expect(readFileSync(applyLog, "utf8").trim()).toBe(join(ticketDir(), "backend", "supabase/migrations/002_ads.sql"));
+    expect(runnerSaid()).toContain(`${MIGRATION_APPLIED}backend/supabase/migrations/002_ads.sql`);
+    expect(ticket().claude_state).toBe("review");
+  });
+
+  it("reject removes every repo's worktree and branch", async () => {
+    ai.turns.push((call) => commitFile(join(call.cwd, "web"), "a.txt", "a"));
+    await buildJob(deps, "t1", signal);
+    await rejectJob(deps, "t1");
+    expect(ticket().claude_state).toBe("cancelled");
+    expect(existsSync(ticketDir())).toBe(false);
+    expect(git(join(product.folder, "backend"), "branch", "--list", "claude/*")).toBe("");
+  });
+
+  it("with no repo enabled, the run fails saying so", async () => {
+    settings.repos = settings.repos.map((r) => ({ ...r, enabled: false }));
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("failed");
+    expect(ticket().claude_error).toMatch(/Yhtään repoa/);
+  });
+
+  it("a single-repo folder that is not a git repo fails in words", async () => {
+    settings = { ...RUNNER_DEFAULTS, local_folder: product.folder };
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("failed");
+    expect(ticket().claude_error).toBe(NOT_A_REPO);
   });
 });

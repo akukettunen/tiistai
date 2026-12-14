@@ -33,6 +33,18 @@ describe("listFolders", () => {
     expect(c).toMatchObject({ is_repo: true, branch: "0123456" });
   });
 
+  it("says whether a repo has an origin to push to", async () => {
+    writeFileSync(join(home, "b/.git/config"), '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@x:y/b.git\n');
+    mkdirSync(join(home, "d"));
+    writeFileSync(join(home, "d/.git"), "gitdir: /elsewhere/.git/worktrees/d\n");
+    const [a, b, c, d] = (await listFolders(home, "")).folders;
+    expect(a.remote).toBeUndefined();
+    expect(b.remote).toBe(true);
+    expect(c.remote).toBe(false);
+    // A linked worktree keeps its config elsewhere: assumed to have one.
+    expect(d).toMatchObject({ is_repo: true, remote: true });
+  });
+
   it("refuses paths outside home, symlinks included", async () => {
     for (const path of ["/", join(home, ".."), join(home, "out"), `${home}-other`]) {
       await expect(listFolders(home, path)).rejects.toThrow("Kansio ei ole kotikansiossa");

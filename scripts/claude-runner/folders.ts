@@ -52,13 +52,24 @@ async function subfolders(home: string, dir: string, opts: Required<Options>, de
   return names.slice(0, opts.max);
 }
 
+/** Whether the repo has an `origin` remote. A linked worktree (`.git` is a file) keeps its config elsewhere: assumed yes. */
+async function hasOrigin(folder: string): Promise<boolean> {
+  try {
+    const config = await readFile(join(folder, ".git", "config"), "utf8");
+    return /^\s*\[remote "origin"\]/m.test(config);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOTDIR";
+  }
+}
+
 /** A repo has `.git`: a folder, or a file in a worktree. */
 async function entry(path: string, name: string): Promise<FolderEntry> {
   const isRepo = await stat(join(path, ".git")).then(
     () => true,
     () => false,
   );
-  return { name, path, is_repo: isRepo, branch: isRepo ? await branchOf(path) : null };
+  if (!isRepo) return { name, path, is_repo: false, branch: null };
+  return { name, path, is_repo: true, branch: await branchOf(path), remote: await hasOrigin(path) };
 }
 
 /**

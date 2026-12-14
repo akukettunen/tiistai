@@ -43,9 +43,40 @@ export type PromptOptions = {
   screenshotCommand: string | null;
   checkCommands: string[];
   migrationsFolder: string;
+  /** A multi-repo project: the repos side by side in the working folder. */
+  repos?: { name: string; base_branch: string; check_commands: string[]; migrations_folder: string }[];
 };
 
+function multiRepoRules(repos: NonNullable<PromptOptions["repos"]>): string[] {
+  const list = repos.map((r) => `    ${r.name}/ (${r.base_branch})`).join("\n");
+  const lines = [
+    `- This product is several git repositories side by side in your working folder, each a worktree on this ticket's own branch:\n${list}\n  Change only the repos the ticket needs. In each repo you change, commit your work on its branch with clear messages (cd into it; do not use git -C); leave every tree clean when you finish.`,
+    "- Do not push. Do not switch, reset or touch the base branches or any other branch. The developer merges after reviewing; changed repos are merged together.",
+    "- Stay inside this working folder. Do not read or write files outside it.",
+    "- Production secrets are not available to you; do not try to reach the production database or services.",
+  ];
+  const withMigrations = repos.filter((r) => r.migrations_folder);
+  if (withMigrations.length) {
+    lines.push(
+      `- Database changes go in a new migration file under ${withMigrations.map((r) => `${r.name}/${r.migrations_folder}/`).join(" or ")}. Do not run any migration and do not run commands that change a database: the developer approves and the runner applies it.`,
+      "- Migrations must be backward compatible with the code currently deployed (additive). If anything is destructive (drop, rename, type change, not-null on an existing column), list it in `destructive`.",
+    );
+  } else {
+    lines.push("- This project has no migration flow: do not change any database schema.");
+  }
+  const checks = repos.filter((r) => r.check_commands.length);
+  if (checks.length) {
+    lines.push(
+      `- Before you finish, in each repo you changed, run its checks and fix what fails:\n${checks
+        .map((r) => `    ${r.name}/: ${r.check_commands.join("; ")}`)
+        .join("\n")}`,
+    );
+  }
+  return lines;
+}
+
 function rules(opts: PromptOptions): string {
+  if (opts.repos) return [...multiRepoRules(opts.repos), ...closingRules(opts)].join("\n");
   const lines = [
     "- You are working in a git worktree on this ticket's own branch. Commit your work on this branch with clear messages; leave the tree clean when you finish.",
     "- Do not push. Do not switch, reset or touch the base branch or any other branch. The developer merges after reviewing.",
@@ -63,14 +94,17 @@ function rules(opts: PromptOptions): string {
   if (opts.checkCommands.length) {
     lines.push(`- Before you finish, run every check and fix what fails:\n${opts.checkCommands.map((c) => `    ${c}`).join("\n")}`);
   }
-  lines.push(
+  return [...lines, ...closingRules(opts)].join("\n");
+}
+
+function closingRules(opts: PromptOptions): string[] {
+  return [
     opts.screenshotCommand
       ? `- The app is running for you. Take screenshots of what you changed with \`${opts.screenshotCommand} <path-in-app> <name>\` (e.g. \`${opts.screenshotCommand} /projects card\`); it prints the saved file path. List them in \`screenshots\`.`
       : "- This project has no preview: no screenshots; leave `screenshots` empty.",
     "- If the ticket is too unclear to build well, do not guess: ask in `question` and stop.",
     "- Write `brief`, `problems` and `how_to_test` in Finnish, for the developer.",
-  );
-  return lines.join("\n");
+  ];
 }
 
 export function buildPrompt(ctx: TicketContext, opts: PromptOptions): string {

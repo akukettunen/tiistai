@@ -42,6 +42,31 @@ export function makeRepos() {
   return { root, origin, source };
 }
 
+/** A folder of repos (`folder/<name>`), each cloned from its own bare origin (`<name>.git`) with one commit on main. */
+export function makeRepoFolder(names: string[]) {
+  dropInheritedGitConfig();
+  const root = mkdtempSync(join(tmpdir(), "runner-multi-"));
+  const folder = join(root, "product");
+  mkdirSync(folder);
+  const origins: Record<string, string> = {};
+  for (const name of names) {
+    const origin = join(root, `${name}.git`);
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
+    const dir = join(folder, name);
+    execFileSync("git", ["clone", "-q", origin, dir]);
+    git(dir, "checkout", "-q", "-b", "main");
+    commitFile(dir, "README.md", `${name}\n`);
+    git(dir, "push", "-q", "origin", "main");
+    origins[name] = origin;
+  }
+  return { root, folder, origins };
+}
+
+/** The subject of the newest commit on `branch` in a bare origin. */
+export function lastSubject(origin: string, branch = "main"): string {
+  return git(origin, "log", "-1", "--format=%s", branch);
+}
+
 /** Pushes a commit to origin/main from a separate clone (main moving on). */
 export function advanceMain(repos: { root: string; origin: string }, file: string, content: string) {
   const other = mkdtempSync(join(repos.root, "other-"));

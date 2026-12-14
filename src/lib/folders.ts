@@ -8,6 +8,8 @@ export type FolderEntry = {
   is_repo: boolean;
   /** Branch from `.git/HEAD` (a short sha when detached), null when unknown. */
   branch: string | null;
+  /** Repos only: whether it has an `origin` to push to. */
+  remote?: boolean;
   /** The folder's own subfolders, prefetched one level down. */
   folders?: FolderEntry[];
 };
