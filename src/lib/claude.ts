@@ -522,6 +522,19 @@ function sameValue(a: unknown, b: unknown): boolean {
 /** No previews running: what the runner writes when it stops a ticket's previews. */
 export const NO_PREVIEWS = { preview_port: null, preview_ports: {} } as const;
 
+/** A preview start gives up after 5 minutes (previews.ts): past that, a request with nothing up is not "starting". */
+const PREVIEW_START_MS = 6 * 60_000;
+
+/** Whether the ticket's previews are on their way: asked, or picked up with none up yet (a build takes minutes). */
+export function previewStarting(
+  ticket: Pick<Ticket, "claude_request" | "preview_requested_at" | "preview_ports">,
+  now = new Date(),
+): boolean {
+  if (ticket.claude_request === "preview") return true;
+  if (Object.keys(ticket.preview_ports ?? {}).length || !ticket.preview_requested_at) return false;
+  return now.getTime() - new Date(ticket.preview_requested_at).getTime() < PREVIEW_START_MS;
+}
+
 /** The ticket's preview columns for these running previews (repo → port); the first port is `preview_port`. */
 export function previewFields(ports: Record<string, number>): { preview_port: number | null; preview_ports: Record<string, number> } {
   return { preview_port: Object.values(ports)[0] ?? null, preview_ports: ports };

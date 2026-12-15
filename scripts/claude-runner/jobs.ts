@@ -418,22 +418,45 @@ function previewTargets(units: RepoUnit[], changed: RepoUnit[]): RepoUnit[] {
 }
 
 /** Starts these repos' previews (a running one is kept); a failure is told in the ticket. Returns all running ones. */
-async function startPreviews(deps: JobDeps, ctx: TicketContext, ticketDir: string, targets: RepoUnit[]): Promise<Record<string, number>> {
+/**
+ * Starts the targets' previews side by side. `onReady` gets the ports so far
+ * each time one is up, so a fast app need not wait for a slow build.
+ */
+async function startPreviews(
+  deps: JobDeps,
+  ctx: TicketContext,
+  ticketDir: string,
+  targets: RepoUnit[],
+  onReady?: (ports: Record<string, number>) => Promise<void>,
+): Promise<Record<string, number>> {
   const multi = isMultiRepo(ctx.settings);
-  for (const unit of targets) {
-    try {
-      await deps.previews.start(ctx.ticket.id, {
-        cwd: worktreeOf(ticketDir, unit),
-        command: unit.preview_command,
-        env: await previewEnv(deps, ctx.settings, unit),
-        loopbackOnly: true,
-        repo: unit.name,
-      });
-    } catch (error) {
-      const who = multi ? `${unit.name}: ` : "";
-      await deps.db.addMessage(ctx.ticket.id, "runner", `${who}Esikatselu ei käynnistynyt: ${(error as Error).message}`);
-    }
-  }
+  let reported = Promise.resolve();
+  const ready = new Set<number>();
+  await Promise.all(
+    targets.map(async (unit) => {
+      try {
+        const port = await deps.previews.start(ctx.ticket.id, {
+          cwd: worktreeOf(ticketDir, unit),
+          command: unit.preview_command,
+          env: await previewEnv(deps, ctx.settings, unit),
+          loopbackOnly: true,
+          repo: unit.name,
+        });
+        ready.add(port);
+        if (onReady) {
+          // One report at a time, each with every port up so far.
+          // A preview still building has a port already: only ready ones are shown.
+          const upNow = () =>
+            Object.fromEntries(Object.entries(deps.previews.ports(ctx.ticket.id)).filter(([, p]) => ready.has(p)));
+          reported = reported.then(() => onReady(upNow()));
+          await reported;
+        }
+      } catch (error) {
+        const who = multi ? `${unit.name}: ` : "";
+        await deps.db.addMessage(ctx.ticket.id, "runner", `${who}Esikatselu ei käynnistynyt: ${(error as Error).message}`);
+      }
+    }),
+  );
   return deps.previews.ports(ctx.ticket.id);
 }
 
@@ -874,8 +897,8 @@ export async function previewJob(deps: JobDeps, ticketId: string): Promise<void>
       return;
     }
     const changed = await changedUnits(ctx, ticketDir, units);
-    const ports = await startPreviews(deps, ctx, ticketDir, previewTargets(units, changed));
-    await deps.db.setTicket(ticketId, previewFields(ports));
+    const show = (ports: Record<string, number>) => deps.db.setTicket(ticketId, previewFields(ports));
+    await show(await startPreviews(deps, ctx, ticketDir, previewTargets(units, changed), show));
   } catch (error) {
     await deps.db.addMessage(ticketId, "runner", `Esikatselu ei käynnistynyt: ${(error as Error).message}`).catch(() => {});
   }

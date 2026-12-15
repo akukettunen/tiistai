@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  previewStarting,
   REJECTED,
   REPO_DEFAULTS,
   RUNNER_DEFAULTS,
@@ -29,6 +30,23 @@ import {
   type TicketMessage,
 } from "./claude";
 import type { Ticket } from "./projects";
+
+describe("previewStarting", () => {
+  const now = new Date("2026-12-15T10:00:00Z");
+  const t = (o: Partial<Ticket>) => ({ claude_request: null, preview_requested_at: null, preview_ports: {}, ...o }) as Ticket;
+  it("asked and not yet picked up by the runner", () => {
+    expect(previewStarting(t({ claude_request: "preview" }), now)).toBe(true);
+  });
+  it("picked up, no preview up yet: still starting (a build takes minutes)", () => {
+    expect(previewStarting(t({ preview_requested_at: "2026-12-15T09:56:00Z" }), now)).toBe(true);
+  });
+  it("one is up: not starting, its button shows", () => {
+    expect(previewStarting(t({ preview_requested_at: "2026-12-15T09:56:00Z", preview_ports: { web: 3103 } }), now)).toBe(false);
+  });
+  it("an old request that never came up is not shown as starting forever", () => {
+    expect(previewStarting(t({ preview_requested_at: "2026-12-15T09:40:00Z" }), now)).toBe(false);
+  });
+});
 
 describe("safeNextPath", () => {
   it("keeps same-site paths and rejects the rest", async () => {

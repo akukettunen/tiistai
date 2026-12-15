@@ -700,6 +700,25 @@ describe("jobs in a folder of repos", () => {
     expect(ticket()).toMatchObject({ preview_port: null, preview_ports: {} });
   });
 
+  it("a preview that is ready shows at once, without waiting for a slow one (a Nuxt build)", async () => {
+    settings.repos.find((r) => r.name === "backend")!.preview_command = `sleep 4; ${SERVER}`;
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    await deps.previews.stop("t1");
+    await fake.db.setTicket("t1", { preview_port: null, preview_ports: {} });
+
+    const job = previewJob(deps, "t1");
+    const ports = () => ticket().preview_ports as Record<string, number>;
+    const until = Date.now() + 3000;
+    while (!ports().web && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    expect(Object.keys(ports())).toEqual(["web"]);
+    await job;
+    expect(Object.keys(ports()).sort()).toEqual(["backend", "web"]);
+  }, 30_000);
+
   it("the review's previews are started fresh after Claude's work (a built app shows the final code)", async () => {
     const out = join(home, "starts.txt");
     settings.repos.find((r) => r.name === "web")!.preview_command = `echo start >> ${out}; ${SERVER}`;
