@@ -393,6 +393,46 @@ export const DEPLOY_WATCHING = "Seurataan julkaisua: ";
 export const DEPLOYED = "Julkaistu: ";
 export const DEPLOY_FAILED = "Julkaisu epäonnistui: ";
 
+/** Which deploy a runner message is about ("web → main" or "main"); null for other messages. */
+export function deployTarget(body: string): string | null {
+  const rest = body.startsWith(DEPLOY_FAILED)
+    ? body.slice(DEPLOY_FAILED.length)
+    : body.startsWith(DEPLOYED)
+      ? body.slice(DEPLOYED.length)
+      : null;
+  if (rest === null) return null;
+  return rest.split(/: | \(/)[0];
+}
+
+/** The runner's note on a queued ticket whose parent tickets are not ready: this prefix, then the keys. */
+export const WAITING_FOR = "Odottaa: ";
+
+/**
+ * Why a ticket this one depends on is not ready yet, or null when it is: it must
+ * be done, and every deploy the runner followed after its merge must have succeeded.
+ */
+export function parentBlock(
+  parent: { key: string; status: string },
+  messages: { body: string; created_at: string }[],
+): string | null {
+  if (parent.status !== "done") return parent.key;
+  const sorted = [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const watching = sorted.findLast((m) => m.body.startsWith(DEPLOY_WATCHING));
+  if (!watching) return null;
+  const targets = watching.body
+    .slice(DEPLOY_WATCHING.length)
+    .replace(/ \(Amplify\)$/, "")
+    .split(", ");
+  const after = sorted.filter((m) => m.created_at >= watching.created_at && m !== watching);
+  let pending = false;
+  for (const target of targets) {
+    const last = after.findLast((m) => deployTarget(m.body) === target);
+    if (!last) pending = true;
+    else if (last.body.startsWith(DEPLOY_FAILED)) return `${parent.key} (julkaisu epäonnistui)`;
+  }
+  return pending ? `${parent.key} (julkaisu kesken)` : null;
+}
+
 /** The runner's message after a rejection starts with this; a new run's budget counts from there. */
 export const REJECTED = "Hylätty: ";
 
@@ -449,6 +489,7 @@ export const CLAUDE_TICKET_FIELDS = [
   "claude_paused_until",
   "claude_error",
   "preview_port",
+  "preview_ports",
   "preview_requested_at",
   "status",
   "completed_at",
@@ -467,8 +508,24 @@ export const NO_CLAUDE = {
   claude_paused_until: null,
   claude_error: "",
   preview_port: null,
+  preview_ports: {},
   preview_requested_at: null,
 } as const satisfies Partial<Ticket>;
+
+/** Equal values; objects (the preview ports) compared by content. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** No previews running: what the runner writes when it stops a ticket's previews. */
+export const NO_PREVIEWS = { preview_port: null, preview_ports: {} } as const;
+
+/** The ticket's preview columns for these running previews (repo → port); the first port is `preview_port`. */
+export function previewFields(ports: Record<string, number>): { preview_port: number | null; preview_ports: Record<string, number> } {
+  return { preview_port: Object.values(ports)[0] ?? null, preview_ports: ports };
+}
 
 /** The tickets with fresh Claude fields; the same array when nothing changed, so React skips a render. */
 export function mergeClaudeFields(tickets: Ticket[], fresh: ClaudeFields[]): Ticket[] {
@@ -476,7 +533,7 @@ export function mergeClaudeFields(tickets: Ticket[], fresh: ClaudeFields[]): Tic
   let changed = false;
   const next = tickets.map((ticket) => {
     const row = byId.get(ticket.id);
-    if (!row || CLAUDE_TICKET_FIELDS.every((field) => ticket[field] === row[field])) return ticket;
+    if (!row || CLAUDE_TICKET_FIELDS.every((field) => sameValue(ticket[field], row[field]))) return ticket;
     changed = true;
     const patch: Partial<Ticket> = {};
     for (const field of CLAUDE_TICKET_FIELDS) (patch as Record<string, unknown>)[field] = row[field];

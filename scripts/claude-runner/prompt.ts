@@ -117,6 +117,12 @@ export function buildPrompt(ctx: TicketContext, opts: PromptOptions): string {
     const featureText = docToMarkdown(ctx.feature.description);
     parts.push(`Feature: ${ctx.feature.title}${featureText ? `\n\n${featureText}` : ""}`);
   }
+  if (ctx.parents.length) {
+    const done = ctx.parents.map((p) => `### ${p.key}: ${p.title}\n\n${p.summary || "(no summary)"}`);
+    parts.push(
+      `## Builds on\n\nThis ticket depends on these tickets. They are already merged and deployed; build on their work.\n\n${done.join("\n\n")}`,
+    );
+  }
   parts.push(`## Description\n\n${description || "(no description)"}`);
   if (ctx.checklist.length) {
     parts.push(`## Checklist\n\n${ctx.checklist.map((item) => `- [${item.done ? "x" : " "}] ${item.text}`).join("\n")}`);

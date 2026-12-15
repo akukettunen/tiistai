@@ -12,6 +12,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, 
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   DEPLOY_WATCHING,
+  NO_PREVIEWS,
+  previewFields,
   MIGRATION_APPLIED,
   REJECTED,
   REPO_DEFAULTS,
@@ -331,7 +333,7 @@ async function fail(deps: JobDeps, ticketId: string, error: string) {
     claude_state: "failed",
     claude_input_kind: null,
     claude_error: error.slice(0, 4000),
-    preview_port: null,
+    ...NO_PREVIEWS,
   });
 }
 
@@ -346,7 +348,7 @@ async function needsInput(
     claude_state: "needs_input",
     claude_input_kind: kind,
     claude_error: "",
-    preview_port: null,
+    ...NO_PREVIEWS,
   });
   if (message) await deps.db.addMessage(ticketId, "runner", message);
 }
@@ -389,27 +391,46 @@ async function stopForAbort(deps: JobDeps, ticketId: string, signal: AbortSignal
       claude_state: "queued",
       claude_request: "run",
       claude_requested_at: deps.now().toISOString(),
-      preview_port: null,
+      ...NO_PREVIEWS,
     });
   } else {
-    await deps.db.setTicket(ticketId, { claude_state: "cancelled", claude_input_kind: null, preview_port: null });
+    await deps.db.setTicket(ticketId, { claude_state: "cancelled", claude_input_kind: null, ...NO_PREVIEWS });
   }
 }
 
 async function startPreview(deps: JobDeps, ctx: TicketContext, ticketDir: string, units: RepoUnit[]): Promise<number | null> {
   const unit = previewUnit(units);
   if (!unit) return null;
-  try {
-    return await deps.previews.start(ctx.ticket.id, {
-      cwd: worktreeOf(ticketDir, unit),
-      command: unit.preview_command,
-      env: await previewEnv(deps, ctx.settings, unit),
-      loopbackOnly: true,
-    });
-  } catch (error) {
-    await deps.db.addMessage(ctx.ticket.id, "runner", `Esikatselu ei käynnistynyt: ${(error as Error).message}`);
-    return null;
+  await startPreviews(deps, ctx, ticketDir, [unit]);
+  return deps.previews.ports(ctx.ticket.id)[unit.name] ?? null;
+}
+
+/** The apps to preview: each changed repo with a preview command, else the first repo that has one. */
+function previewTargets(units: RepoUnit[], changed: RepoUnit[]): RepoUnit[] {
+  const own = changed.filter((u) => u.preview_command);
+  if (own.length) return own;
+  const first = previewUnit(units);
+  return first ? [first] : [];
+}
+
+/** Starts these repos' previews (a running one is kept); a failure is told in the ticket. Returns all running ones. */
+async function startPreviews(deps: JobDeps, ctx: TicketContext, ticketDir: string, targets: RepoUnit[]): Promise<Record<string, number>> {
+  const multi = isMultiRepo(ctx.settings);
+  for (const unit of targets) {
+    try {
+      await deps.previews.start(ctx.ticket.id, {
+        cwd: worktreeOf(ticketDir, unit),
+        command: unit.preview_command,
+        env: await previewEnv(deps, ctx.settings, unit),
+        loopbackOnly: true,
+        repo: unit.name,
+      });
+    } catch (error) {
+      const who = multi ? `${unit.name}: ` : "";
+      await deps.db.addMessage(ctx.ticket.id, "runner", `${who}Esikatselu ei käynnistynyt: ${(error as Error).message}`);
+    }
   }
+  return deps.previews.ports(ctx.ticket.id);
 }
 
 // ---------------------------------------------------------------------------
@@ -532,7 +553,7 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
         claude_request: "run",
         claude_requested_at: deps.now().toISOString(),
         claude_paused_until: (result.resetsAt ?? new Date(deps.now().getTime() + 30 * 60_000)).toISOString(),
-        preview_port: null,
+        ...NO_PREVIEWS,
       });
       return;
     case "cancelled":
@@ -548,7 +569,7 @@ async function build(deps: JobDeps, ticketId: string, signal: AbortSignal, follo
   }
   await finish("succeeded");
   await deps.db.setTicket(ticketId, { claude_session_id: result.sessionId });
-  await report(deps, ctx, ticketDir, units, result, port);
+  await report(deps, ctx, ticketDir, units, result);
 }
 
 /** After a successful run: checks, screenshots, migrations, the report, the next state. */
@@ -558,7 +579,6 @@ async function report(
   ticketDir: string,
   units: RepoUnit[],
   result: ClaudeResult,
-  port: number | null,
 ) {
   const ticketId = ctx.ticket.id;
   const parsed = result.report!;
@@ -599,12 +619,15 @@ async function report(
 
   if (parsed.question) return needsInput(deps, ticketId, "question");
   if (pending.length) return needsInput(deps, ticketId, "migration");
+  // Fresh previews for the review: a preview that serves a build (not a dev server) must show Claude's final code.
+  await deps.previews.stop(ticketId);
+  const ports = await startPreviews(deps, ctx, ticketDir, previewTargets(units, changed));
   await deps.db.setTicket(ticketId, {
     claude_state: "review",
     claude_input_kind: null,
     claude_error: "",
     claude_paused_until: null,
-    preview_port: port,
+    ...previewFields(ports),
   });
 }
 
@@ -690,7 +713,7 @@ async function merge(deps: JobDeps, ctx: TicketContext) {
   const units = unitsOf(ctx.settings);
   const ticketDir = ticketDirOf(deps, ctx);
   await deps.previews.stop(ticketId);
-  await deps.db.setTicket(ticketId, { preview_port: null });
+  await deps.db.setTicket(ticketId, { ...NO_PREVIEWS });
   if (!existsSync(ticketDir)) return fail(deps, ticketId, "Tiketin työkopiota ei löydy.");
 
   if (multi) {
@@ -767,7 +790,7 @@ async function merge(deps: JobDeps, ctx: TicketContext) {
       claude_state: "merged",
       claude_input_kind: null,
       claude_error: "",
-      preview_port: null,
+      ...NO_PREVIEWS,
     });
     await deps.db.addMessage(
       ticketId,
@@ -820,7 +843,7 @@ export function rejectJob(deps: JobDeps, ticketId: string): Promise<void> {
       claude_state: "cancelled",
       claude_input_kind: null,
       claude_error: "",
-      preview_port: null,
+      ...NO_PREVIEWS,
       // The branch and its session are gone: a new run starts from the ticket again.
       claude_session_id: null,
       ...(ownsBranchField(ctx) ? { branch: "" } : {}),
@@ -842,12 +865,13 @@ export async function previewJob(deps: JobDeps, ticketId: string): Promise<void>
     }
     const units = repoUnits(ctx.settings);
     if (!previewUnit(units)) {
-      await deps.db.setTicket(ticketId, { preview_port: null });
+      await deps.db.setTicket(ticketId, { ...NO_PREVIEWS });
       await deps.db.addMessage(ticketId, "runner", NO_PREVIEW);
       return;
     }
-    const port = await startPreview(deps, ctx, ticketDir, units);
-    await deps.db.setTicket(ticketId, { preview_port: port });
+    const changed = await changedUnits(ctx, ticketDir, units);
+    const ports = await startPreviews(deps, ctx, ticketDir, previewTargets(units, changed));
+    await deps.db.setTicket(ticketId, previewFields(ports));
   } catch (error) {
     await deps.db.addMessage(ticketId, "runner", `Esikatselu ei käynnistynyt: ${(error as Error).message}`).catch(() => {});
   }

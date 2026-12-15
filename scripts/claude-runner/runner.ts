@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { ClaudeRequest } from "../../src/lib/claude";
+import { NO_PREVIEWS, previewFields, WAITING_FOR, type ClaudeRequest } from "../../src/lib/claude";
 import { runClaude } from "./claude-cli";
 import { loadConfig } from "./config";
 import { createDb, type TicketJob } from "./db";
@@ -92,7 +92,7 @@ export class Runner {
     for (const t of stale) {
       if (this.active.has(t.id)) continue;
       await this.deps.db.failOpenRuns(t.id, "Ajuri pysähtyi");
-      await this.deps.db.setTicket(t.id, { claude_state: "failed", claude_error: "Ajuri pysähtyi", preview_port: null });
+      await this.deps.db.setTicket(t.id, { claude_state: "failed", claude_error: "Ajuri pysähtyi", ...NO_PREVIEWS });
       this.log(`Pysähtynyt ajo merkitty epäonnistuneeksi: ${t.id}`);
     }
   }
@@ -147,8 +147,18 @@ export class Runner {
       if (running) continue;
 
       if (request === "run" || request === "apply_migration") {
+        if (request === "run") {
+          // A ticket waits for the tickets it depends on; the ticket shows what it waits for.
+          const blocked = await db.blockingParents(job.id);
+          if (blocked.length) {
+            const note = `${WAITING_FOR}${blocked.join(", ")}`;
+            if (job.claude_error !== note) await db.setTicket(job.id, { claude_error: note });
+            continue;
+          }
+        }
         if (paused || this.claudeRuns() >= this.deps.cfg.runLimit) continue;
         if (!(await db.claim(job.id, request, "running"))) continue;
+        if (job.claude_error?.startsWith(WAITING_FOR)) await db.setTicket(job.id, { claude_error: "" });
         const work = request === "run" ? this.jobs.build : this.jobs.applyMigration;
         this.log(`${request === "run" ? "Aloitetaan" : "Ajetaan migraatio"}: ${job.id}`);
         this.launch(job.id, "claude", (signal) => work(this.deps, job.id, signal));
@@ -280,7 +290,8 @@ async function main() {
   const db = createDb(cfg);
   const previews = new Previews(cfg, {
     // Evicted, crashed or stopped: the ticket must not keep a link to that port.
-    onStopped: (ticketId) => void db.setTicket(ticketId, { preview_port: null }).catch(() => {}),
+    // A ticket keeps links only to the previews still running.
+    onStopped: (ticketId) => void db.setTicket(ticketId, previewFields(previews.ports(ticketId))).catch(() => {}),
   });
   const deps: JobDeps = {
     db,

@@ -4,6 +4,10 @@ import {
   REPO_DEFAULTS,
   RUNNER_DEFAULTS,
   budgetSpent,
+  parentBlock,
+  DEPLOY_WATCHING,
+  DEPLOYED,
+  DEPLOY_FAILED,
   runnerForSave,
   isMultiRepo,
   repoUnits,
@@ -161,6 +165,31 @@ describe("repos of a project", () => {
       runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "backend", preview_command: "npm run dev" }] }),
     ).toMatch(/^backend: .*\{port\}/);
     expect(runnerSettingsProblem({ ...multi, repos: [{ ...REPO_DEFAULTS, name: "../x" }] })).toMatch(/repo/i);
+  });
+});
+
+describe("parentBlock", () => {
+  const msg = (body: string, created_at: string) => ({ body, created_at });
+  it("a parent that is not done blocks", () => {
+    expect(parentBlock({ key: "SUP-2", status: "in_review" }, [])).toBe("SUP-2");
+  });
+  it("a done parent without a followed deploy is ready", () => {
+    expect(parentBlock({ key: "SUP-2", status: "done" }, [msg("Yhdistetty mainiin abc", "2026-12-15T10:00:00Z")])).toBeNull();
+  });
+  it("a done parent waits until every followed deploy succeeded", () => {
+    const watching = msg(`${DEPLOY_WATCHING}web → main, api → prod (Amplify)`, "2026-12-15T10:00:00Z");
+    const webOk = msg(`${DEPLOYED}web → main (Amplify, 3 min)`, "2026-12-15T10:03:00Z");
+    expect(parentBlock({ key: "SUP-2", status: "done" }, [watching])).toBe("SUP-2 (julkaisu kesken)");
+    expect(parentBlock({ key: "SUP-2", status: "done" }, [watching, webOk])).toBe("SUP-2 (julkaisu kesken)");
+    const apiFailed = msg(`${DEPLOY_FAILED}api → prod: Amplify-ajo 4 päättyi tilaan FAILED.`, "2026-12-15T10:04:00Z");
+    expect(parentBlock({ key: "SUP-2", status: "done" }, [watching, webOk, apiFailed])).toBe("SUP-2 (julkaisu epäonnistui)");
+    const apiOk = msg(`${DEPLOYED}api → prod (Amplify, 5 min)`, "2026-12-15T10:05:00Z");
+    expect(parentBlock({ key: "SUP-2", status: "done" }, [watching, webOk, apiFailed, apiOk])).toBeNull();
+  });
+  it("a single-repo deploy is followed the same way", () => {
+    const watching = msg(`${DEPLOY_WATCHING}main (Amplify)`, "2026-12-15T10:00:00Z");
+    expect(parentBlock({ key: "TII-2", status: "done" }, [watching])).toBe("TII-2 (julkaisu kesken)");
+    expect(parentBlock({ key: "TII-2", status: "done" }, [watching, msg(`${DEPLOYED}main (Amplify, 2 min)`, "2026-12-15T10:02:00Z")])).toBeNull();
   });
 });
 

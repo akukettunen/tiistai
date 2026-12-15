@@ -27,6 +27,7 @@ const ctx: TicketContext = {
   messages: [],
   spent: 0,
   runCosts: [],
+  parents: [],
 };
 
 const opts = {
@@ -46,6 +47,17 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("![](.claude-images/abc.png)");
     expect(prompt).toContain("- [ ] Päivitä testit");
     expect(prompt).toContain("Tikettikortit");
+  });
+
+  it("tells Claude what the tickets this one depends on already did", () => {
+    const withParents = buildPrompt(
+      { ...ctx, parents: [{ key: "SUP-40", title: "Mainosrajapinta", summary: "Lisäsin /api/ads-reitin." }] },
+      opts,
+    );
+    expect(withParents).toContain("## Builds on");
+    expect(withParents).toContain("SUP-40: Mainosrajapinta");
+    expect(withParents).toContain("Lisäsin /api/ads-reitin.");
+    expect(prompt).not.toContain("## Builds on");
   });
 
   it("lists checks and the screenshot command", () => {

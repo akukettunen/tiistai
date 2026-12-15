@@ -137,6 +137,8 @@ export type Ticket = {
   claude_paused_until: string | null;
   claude_error: string;
   preview_port: number | null;
+  /** Running previews of a multi-repo ticket: repo name → port ("" for a single repo). */
+  preview_ports: Record<string, number>;
   preview_requested_at: string | null;
   /** From ticket_tags; not a column. */
   tag_ids: string[];

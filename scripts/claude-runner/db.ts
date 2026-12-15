@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   budgetSpent,
+  parentBlock,
   parseRunnerSettings,
   type ClaudeReport,
   type ClaudeRequest,
@@ -30,8 +31,11 @@ export type TicketRow = Omit<Ticket, "tag_ids"> & {
 /** A ticket with a pending request, as the loop sees it. */
 export type TicketJob = Pick<
   TicketRow,
-  "id" | "project_id" | "claude_state" | "claude_request" | "claude_requested_at" | "claude_paused_until"
+  "id" | "project_id" | "claude_state" | "claude_request" | "claude_requested_at" | "claude_paused_until" | "claude_error"
 >;
+
+/** A ticket this one depends on, as Claude's prompt shows it. */
+export type ParentTicket = { key: string; title: string; summary: string };
 
 export type TicketContext = {
   ticket: TicketRow;
@@ -46,6 +50,8 @@ export type TicketContext = {
   spent: number;
   /** Per-run usage and session, to turn a resumed session's cumulative usage into this run's share. */
   runCosts: (RunUsage & { session_id: string | null })[];
+  /** The tickets this one depends on, with the summary of each one's last report. */
+  parents: ParentTicket[];
 };
 
 export type TicketPatch = Partial<
@@ -60,6 +66,7 @@ export type TicketPatch = Partial<
     | "claude_error"
     | "claude_heartbeat_at"
     | "preview_port"
+    | "preview_ports"
     | "branch"
   >
 >;
@@ -74,6 +81,8 @@ export type RunPatch = Partial<RunUsage> & {
 
 export type Db = {
   pendingRequests(): Promise<TicketJob[]>;
+  /** Why the tickets this one depends on are not ready ("SUP-2", "SUP-5 (julkaisu kesken)"); [] when they all are. */
+  blockingParents(ticketId: string): Promise<string[]>;
   /** Takes a request: succeeds only if the ticket still has exactly this request. */
   claim(ticketId: string, request: ClaudeRequest, nextState: ClaudeState | null): Promise<boolean>;
   setTicket(ticketId: string, patch: TicketPatch): Promise<void>;
@@ -102,13 +111,36 @@ function check<T>(result: { data: T; error: { message: string } | null }): T {
   return result.data;
 }
 
-const JOB_FIELDS = "id, project_id, claude_state, claude_request, claude_requested_at, claude_paused_until";
+const JOB_FIELDS = "id, project_id, claude_state, claude_request, claude_requested_at, claude_paused_until, claude_error";
 
 export function createDb(cfg: RunnerConfig): Db {
   const sb: SupabaseClient = createClient(cfg.supabaseUrl, cfg.secretKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const owner = cfg.ownerId;
+
+  /** The tickets this one depends on, each with its key, status and thread. */
+  async function loadParents(ticketId: string) {
+    const deps = check(
+      await sb.from("ticket_dependencies").select("depends_on").eq("owner_id", owner).eq("ticket_id", ticketId),
+    ) as { depends_on: string }[];
+    if (!deps.length) return [];
+    const ids = deps.map((d) => d.depends_on);
+    const [tickets, messages] = await Promise.all([
+      sb.from("tickets").select("id, number, title, status, project:projects(key)").in("id", ids),
+      sb.from("ticket_messages").select("ticket_id, author, body, report, created_at").in("ticket_id", ids).order("created_at"),
+    ]);
+    const thread = (check(messages) ?? []) as (Pick<TicketMessage, "author" | "body" | "report" | "created_at"> & { ticket_id: string })[];
+    const rows = (check(tickets) ?? []) as unknown as { id: string; number: number; title: string; status: string; project: { key: string } }[];
+    return rows
+      .map((t) => ({
+        key: `${t.project.key}-${t.number}`,
+        title: t.title,
+        status: t.status,
+        messages: thread.filter((m) => m.ticket_id === t.id),
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }));
+  }
 
   return {
     async pendingRequests() {
@@ -120,6 +152,11 @@ export function createDb(cfg: RunnerConfig): Db {
           .not("claude_request", "is", null)
           .order("claude_requested_at"),
       ) as TicketJob[];
+    },
+
+    async blockingParents(ticketId) {
+      const parents = await loadParents(ticketId);
+      return parents.map((p) => parentBlock(p, p.messages)).filter((b): b is string => b !== null);
     },
 
     async claim(ticketId, request, nextState) {
@@ -176,6 +213,11 @@ export function createDb(cfg: RunnerConfig): Db {
         messages: threadMessages,
         spent: budgetSpent(runRows, threadMessages),
         runCosts,
+        parents: (await loadParents(ticketId)).map((p) => ({
+          key: p.key,
+          title: p.title,
+          summary: p.messages.findLast((m) => m.author === "claude" && m.report)?.body ?? "",
+        })),
       };
     },
 
@@ -246,7 +288,13 @@ export function createDb(cfg: RunnerConfig): Db {
     },
 
     async clearPreviewPorts() {
-      check(await sb.from("tickets").update({ preview_port: null }).eq("owner_id", owner).not("preview_port", "is", null));
+      check(
+        await sb
+          .from("tickets")
+          .update({ preview_port: null, preview_ports: {} })
+          .eq("owner_id", owner)
+          .not("preview_port", "is", null),
+      );
     },
 
     async ownerEmail() {

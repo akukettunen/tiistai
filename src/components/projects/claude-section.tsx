@@ -14,6 +14,7 @@ import {
   usagePill,
   type ClaudeModel,
   repoUnits,
+  WAITING_FOR,
   type ClaudeRequest,
   type ClaudeState,
 } from "@/lib/claude";
@@ -133,15 +134,15 @@ export function ClaudePanel({
     if (window.confirm(question)) void send("reject");
   }
 
-  function openPreview() {
-    if (ticket.preview_port) {
-      window.open(
-        previewOpenUrl(ticket.preview_port, report?.preview_path ?? settings.preview_path, settings.preview_sign_in),
-        "_blank",
-      );
-    } else {
-      void send("preview");
-    }
+  // Running previews, one per app (repo "" in a single-repo project).
+  const previews = Object.entries(ticket.preview_ports ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  if (previews.length === 0 && ticket.preview_port) previews.push(["", ticket.preview_port]);
+
+  function openPreview(repo: string, port: number) {
+    const unit = repoUnits(settings).find((u) => u.name === repo);
+    // The report's path is for the app Claude previewed first; the others open at their own path.
+    const path = previews[0]?.[0] === repo && report?.preview_path ? report.preview_path : (unit?.preview_path ?? settings.preview_path);
+    window.open(previewOpenUrl(port, path, settings.preview_sign_in), "_blank");
   }
 
   const modelPicker = (
@@ -213,6 +214,8 @@ export function ClaudePanel({
               <span className="mr-1 inline-block h-2 w-2 animate-pulse rounded-full bg-[#6c63ff]" />
               Työskentelee… {elapsed}
             </span>
+          ) : ticket.claude_error.startsWith(WAITING_FOR) ? (
+            <span title="Claude aloittaa, kun nämä tiketit ovat valmiita ja julkaistu.">{ticket.claude_error}</span>
           ) : (
             <span>Jonossa</span>
           )}
@@ -267,15 +270,27 @@ export function ClaudePanel({
 
       {state === "review" && (
         <div className="flex flex-wrap items-center gap-2">
-          {canPreview ? (
-            <button type="button" className={ghostButton} onClick={openPreview} disabled={waitingPreview}>
+          {!canPreview ? (
+            <span className="text-xs text-[#8b8998]">Ei esikatselua: lisää esikatselukomento projektin asetuksiin.</span>
+          ) : previews.length === 0 || waitingPreview ? (
+            <button type="button" className={ghostButton} onClick={() => void send("preview")} disabled={waitingPreview}>
               <ExternalLink size={14} />
               {waitingPreview ? "Käynnistetään…" : "Avaa esikatselu"}
             </button>
           ) : (
-            <span className="text-xs text-[#8b8998]">Ei esikatselua: lisää esikatselukomento projektin asetuksiin.</span>
+            previews.map(([repo, port]) => (
+              <button
+                key={repo || "app"}
+                type="button"
+                className={ghostButton}
+                onClick={() => openPreview(repo, port)}
+                title={`localhost:${port}`}
+              >
+                <ExternalLink size={14} />
+                {repo ? `Avaa ${repo}` : "Avaa esikatselu"}
+              </button>
+            ))
           )}
-          {ticket.preview_port && <span className="font-mono text-xs text-[#8b8998]">localhost:{ticket.preview_port}</span>}
           <span className="ml-auto flex gap-2">
             <button type="button" className={dangerButton} onClick={reject} disabled={sending}>
               Hylkää

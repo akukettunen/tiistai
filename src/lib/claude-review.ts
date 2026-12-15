@@ -1,5 +1,5 @@
 /** What the Claude review page collects: tickets waiting on the user, by section, oldest first. */
-import { DEPLOY_FAILED, DEPLOYED, type ClaudeState } from "./claude";
+import { DEPLOY_FAILED, deployTarget, type ClaudeState } from "./claude";
 
 export type WaitingSection = "questions" | "review" | "failed";
 
@@ -30,13 +30,6 @@ export function groupWaiting<T extends { claude_state: ClaudeState | null; since
 }
 
 type DeployMessage = { ticket_id: string; body: string; created_at: string };
-
-/** Which deploy a message is about: "web → main" or "main". */
-function deployTarget(body: string): string | null {
-  const rest = body.startsWith(DEPLOY_FAILED) ? body.slice(DEPLOY_FAILED.length) : body.startsWith(DEPLOYED) ? body.slice(DEPLOYED.length) : null;
-  if (rest === null) return null;
-  return rest.split(/: | \(/)[0];
-}
 
 /** Tickets whose latest deploy of some repo failed, with those failure messages (oldest first). */
 export function failedDeploys(messages: DeployMessage[]): Map<string, { body: string; created_at: string }[]> {

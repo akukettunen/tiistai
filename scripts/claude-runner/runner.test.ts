@@ -10,7 +10,9 @@ import { Runner, type Jobs, type RunnerHooks } from "./runner";
 
 type Pending = { id: string; request: ClaudeRequest; paused_until?: string | null };
 
-function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lose?: string[] } = {}) {
+function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lose?: string[]; blockers?: Record<string, string[]> } = {}) {
+  const blockers: Record<string, string[]> = { ...(o.blockers ?? {}) };
+  const errors: Record<string, string> = {};
   let clock = new Date(2026, 11, 14, 10, 0);
   const pending: Pending[] = [...(o.pending ?? [])];
   const patches: Record<string, TicketPatch[]> = {};
@@ -26,7 +28,11 @@ function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lo
         claude_request: p.request,
         claude_requested_at: new Date(2026, 0, 1, 0, i).toISOString(),
         claude_paused_until: p.paused_until ?? null,
+        claude_error: errors[p.id] ?? "",
       }));
+    },
+    async blockingParents(id: string) {
+      return blockers[id] ?? [];
     },
     async claim(id: string, request: ClaudeRequest, next: string | null) {
       if (o.lose?.includes(id)) return false;
@@ -38,6 +44,7 @@ function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lo
     },
     async setTicket(id: string, patch: TicketPatch) {
       (patches[id] ??= []).push(patch);
+      if (patch.claude_error !== undefined) errors[id] = patch.claude_error;
     },
     async staleTickets(): Promise<TicketJob[]> {
       return (o.stale ?? []).map((id) => ({ id, project_id: "p1", claude_state: "running" }) as TicketJob);
@@ -74,12 +81,25 @@ function setup(o: { runLimit?: number; pending?: Pending[]; stale?: string[]; lo
     claims,
     cleared,
     started,
+    blockers,
     setClock: (d: Date) => (clock = d),
     flush: () => new Promise((r) => setTimeout(r, 0)),
   };
 }
 
 describe("Runner", () => {
+  it("does not start a ticket whose parent tickets are not ready, and says why once", async () => {
+    const t = setup({ pending: [{ id: "a", request: "run" }], blockers: { a: ["SUP-2", "SUP-5 (julkaisu kesken)"] } });
+    await t.runner.tick();
+    await t.runner.tick();
+    expect(t.started).toEqual([]);
+    expect(t.patches.a).toEqual([{ claude_error: "Odottaa: SUP-2, SUP-5 (julkaisu kesken)" }]);
+    t.blockers.a = [];
+    await t.runner.tick();
+    expect(t.started.map((s) => s.id)).toEqual(["a"]);
+    expect(t.patches.a.at(-1)).toEqual({ claude_error: "" });
+  });
+
   it("sweeps stale runs to failed", async () => {
     const t = setup({ stale: ["a", "b"] });
     await t.runner.tick();

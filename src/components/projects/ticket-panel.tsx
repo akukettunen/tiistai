@@ -25,6 +25,7 @@ import { weekStart } from "@/lib/planning";
 import { Breadcrumb, type Crumb } from "./breadcrumb";
 import { Checklist, ChecklistCount } from "./checklist";
 import { ClaudeSection } from "./claude-section";
+import { DependencyPicker } from "./dependency-picker";
 import { useProject } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
 import {
@@ -273,6 +274,9 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
         </Row>
         <Row label="Tagit">
           <TagPicker kind="label" selected={ticket.tag_ids} onChange={(ids) => void setTicketTags(ticket.id, ids)} />
+        </Row>
+        <Row label="Riippuu">
+          <DependencyPicker ticketId={ticket.id} notify={notify} />
         </Row>
         <Row label="Branch">
           <TextField

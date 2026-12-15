@@ -41,6 +41,35 @@ describe("Previews", () => {
     expect(await previews.start("t2", { cwd, command: SERVER, env: {} })).toBe(port);
   });
 
+  it("runs one preview per repo of a ticket; stopping the ticket stops them all", async () => {
+    previews = new Previews({ previewLimit: 4, portRange: [3120, 3129] });
+    const web = await previews.start("t1", { cwd, command: SERVER, env: {}, repo: "web" });
+    const admin = await previews.start("t1", { cwd, command: SERVER, env: {}, repo: "admin" });
+    expect(web).not.toBe(admin);
+    expect(previews.ports("t1")).toEqual({ web, admin });
+    expect(previews.ports("t2")).toEqual({});
+    expect(await previews.start("t1", { cwd, command: SERVER, env: {}, repo: "web" })).toBe(web);
+    await previews.stop("t1");
+    expect(previews.running()).toEqual([]);
+    expect(previews.ports("t1")).toEqual({});
+  });
+
+  it("a single-repo ticket's preview is under the empty repo name", async () => {
+    previews = new Previews({ previewLimit: 4, portRange: [3110, 3119] });
+    const port = await previews.start("t1", { cwd, command: SERVER, env: {} });
+    expect(previews.ports("t1")).toEqual({ "": port });
+    expect(previews.port("t1")).toBe(port);
+  });
+
+  it("dev servers get room for many open files (launchd gives 256)", async () => {
+    previews = new Previews({ previewLimit: 4, portRange: [3100, 3109] });
+    const out = join(cwd, "limit.txt");
+    await previews.start("t1", { cwd, command: `ulimit -n > ${out}; ${SERVER}`, env: {} });
+    const { readFileSync } = await import("node:fs");
+    const limit = readFileSync(out, "utf8").trim();
+    expect(limit === "unlimited" || Number(limit) >= 10240).toBe(true);
+  });
+
   it("fails when the server never answers", async () => {
     previews = new Previews({ previewLimit: 4, portRange: [3160, 3169] }, { readyTimeoutMs: 1500 });
     await expect(previews.start("t1", { cwd, command: "sleep 30", env: {} })).rejects.toThrow(/esikatselu/i);

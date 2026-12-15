@@ -82,6 +82,7 @@ function fakeDb(settings: () => RunnerSettings) {
 
   const db: Db = {
     pendingRequests: async () => [],
+    blockingParents: async () => [],
     claim: async () => true,
     async setTicket(id, patch) {
       Object.assign(tickets.get(id)!, patch);
@@ -110,6 +111,7 @@ function fakeDb(settings: () => RunnerSettings) {
             cache_read_tokens: r.cache_read_tokens ?? 0,
             cache_write_tokens: r.cache_write_tokens ?? 0,
           })),
+        parents: [],
       };
     },
     async startRun(ticketId, kind, model) {
@@ -674,6 +676,39 @@ describe("jobs in a folder of repos", () => {
       },
     ]);
     expect(runnerSaid().at(-1)).toBe(`${DEPLOY_WATCHING}web → main (Amplify)`);
+  });
+
+  it("every changed app with a preview command gets its own preview", async () => {
+    settings.repos.find((r) => r.name === "backend")!.preview_command = SERVER;
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+      commitFile(join(call.cwd, "backend"), "src/ads.ts", "off", "backend: ads off");
+    });
+    await buildJob(deps, "t1", signal);
+    const ports = ticket().preview_ports as Record<string, number>;
+    expect(Object.keys(ports).sort()).toEqual(["backend", "web"]);
+    expect(ports.web).not.toBe(ports.backend);
+    expect(ticket().preview_port).toBe(ports.web);
+    for (const port of Object.values(ports)) expect((await fetch(`http://localhost:${port}/`)).ok).toBe(true);
+
+    await deps.previews.stop("t1");
+    await fake.db.setTicket("t1", { preview_port: null, preview_ports: {} });
+    await previewJob(deps, "t1");
+    expect(Object.keys(ticket().preview_ports as Record<string, number>).sort()).toEqual(["backend", "web"]);
+
+    await rejectJob(deps, "t1");
+    expect(ticket()).toMatchObject({ preview_port: null, preview_ports: {} });
+  });
+
+  it("the review's previews are started fresh after Claude's work (a built app shows the final code)", async () => {
+    const out = join(home, "starts.txt");
+    settings.repos.find((r) => r.name === "web")!.preview_command = `echo start >> ${out}; ${SERVER}`;
+    ai.turns.push((call) => {
+      commitFile(join(call.cwd, "web"), "src/card.ts", "no ads", "web: no ads");
+    });
+    await buildJob(deps, "t1", signal);
+    expect(readFileSync(out, "utf8").trim().split("\n")).toHaveLength(2);
+    expect((await fetch(`http://localhost:${ticket().preview_port}/`)).ok).toBe(true);
   });
 
   it("asking for a preview when no repo has a preview command says so instead of doing nothing", async () => {
