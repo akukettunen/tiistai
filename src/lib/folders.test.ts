@@ -35,6 +35,23 @@ describe("reposFromListing", () => {
     expect(repos.map((r) => r.name)).not.toContain("gone");
   });
 
+  it("deploys from the branch the runner found on origin, not a local work branch", () => {
+    const pes = {
+      ...listing,
+      folders: [
+        { name: "app", path: "/p/app", is_repo: true, branch: "newplan", remote: true, deploy_branch: "main", origin: "git@g:me/app.git" },
+        { name: "coach", path: "/p/coach", is_repo: true, branch: "calendar-public-link", remote: true, deploy_branch: "main", origin: "git@g:me/coach.git" },
+        { name: "coach-copy", path: "/p/coach-copy", is_repo: true, branch: "fix/x", remote: true, deploy_branch: "fix/x", origin: "git@g:me/coach.git" },
+      ],
+    };
+    expect(reposFromListing(pes, []).map((r) => [r.name, r.base_branch, r.enabled])).toEqual([
+      ["app", "main", true],
+      ["coach", "main", true],
+      // A second checkout of the same repo would push to it twice: off.
+      ["coach-copy", "fix/x", false],
+    ]);
+  });
+
   it("a folder that is itself a repo stays one repo, even with a nested repo inside", () => {
     expect(reposFromListing({ ...listing, is_repo: true }, [])).toEqual([]);
   });

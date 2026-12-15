@@ -711,6 +711,15 @@ describe("jobs in a folder of repos", () => {
     expect((await fetch(`http://localhost:${ticket().preview_port}/`)).ok).toBe(true);
   });
 
+  it("a deploy branch origin does not have is named in plain words, with the branches it does have", async () => {
+    settings.repos.find((r) => r.name === "web")!.base_branch = "newplan";
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("failed");
+    expect(ticket().claude_error).toMatch(/^web: julkaisuhaaraa newplan ei ole originissa/);
+    expect(ticket().claude_error).toContain("main");
+    expect(ai.calls).toHaveLength(0);
+  });
+
   it("asking for a preview when no repo has a preview command says so instead of doing nothing", async () => {
     for (const r of settings.repos) r.preview_command = "";
     ai.turns.push((call) => {

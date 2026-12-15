@@ -99,6 +99,8 @@ function rules(opts: PromptOptions): string {
 
 function closingRules(opts: PromptOptions): string[] {
   return [
+    "- Verify your work yourself. If dependencies are missing, install the dependencies yourself (npm ci, pnpm install, …), and run whatever tests, type checks, linters and builds you find useful, beyond the listed checks. A failure that was already there on the base branch: say so, do not hide it.",
+    "- Never leave a command for the developer to run: run it yourself and report the result. `problems` is only for what you truly cannot do here (it needs production secrets or services, a real device, a sign-in, or the developer's decision); say why. `how_to_test` is what the developer clicks through in the preview, not commands.",
     opts.screenshotCommand
       ? `- The app is running for you. Take screenshots of what you changed with \`${opts.screenshotCommand} <path-in-app> <name>\` (e.g. \`${opts.screenshotCommand} /projects card\`); it prints the saved file path. List them in \`screenshots\`.`
       : "- This project has no preview: no screenshots; leave `screenshots` empty.",

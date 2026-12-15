@@ -9,6 +9,10 @@ export type FolderEntry = {
   is_repo: boolean;
   /** Branch from `.git/HEAD` (a short sha when detached), null when unknown. */
   branch: string | null;
+  /** The branch the repo deploys from, as found on origin; null when unknown. */
+  deploy_branch?: string | null;
+  /** origin's address: two checkouts of one repo share it. */
+  origin?: string;
   /** Repos only: whether it has an `origin` to push to. */
   remote?: boolean;
   /** The folder's own subfolders, prefetched one level down. */
@@ -58,20 +62,26 @@ export function fallsBackToHome(o: { path: string; fromStart: boolean; error: st
 
 /**
  * The repos inside a picked folder, as project repo settings: what was set
- * for a repo before stays; a new one gets its checked-out branch and is on
- * when it has an origin to push to. No repos inside: [] (the folder is the repo).
+ * for a repo before stays; a new one deploys from the branch found on origin
+ * (else its checked-out branch) and is on when it has an origin to push to and
+ * is not a second checkout of a repo already listed. No repos inside: [] (the folder is the repo).
  */
 export function reposFromListing(listing: FolderListing, existing: RepoSettings[]): RepoSettings[] {
   if (listing.is_repo) return [];
+  const seen = new Set<string>();
   return listing.folders
     .filter((f) => f.is_repo)
-    .map(
-      (f) =>
+    .map((f) => {
+      const copy = f.origin !== undefined && seen.has(f.origin);
+      if (f.origin !== undefined) seen.add(f.origin);
+      const local = f.branch && !/^[0-9a-f]{7}$/.test(f.branch) ? f.branch : null;
+      return (
         existing.find((r) => r.name === f.name) ?? {
           ...REPO_DEFAULTS,
           name: f.name,
-          base_branch: f.branch && !/^[0-9a-f]{7}$/.test(f.branch) ? f.branch : REPO_DEFAULTS.base_branch,
-          enabled: f.remote !== false,
-        },
-    );
+          base_branch: f.deploy_branch ?? local ?? REPO_DEFAULTS.base_branch,
+          enabled: f.remote !== false && !copy,
+        }
+      );
+    });
 }

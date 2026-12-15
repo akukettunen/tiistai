@@ -60,6 +60,15 @@ describe("buildPrompt", () => {
     expect(prompt).not.toContain("## Builds on");
   });
 
+  it("Claude runs installs, tests and builds itself instead of leaving them to the developer", () => {
+    const multi = buildPrompt(ctx, { ...opts, repos: [{ name: "web", base_branch: "main", check_commands: [], migrations_folder: "" }] });
+    for (const p of [prompt, multi]) {
+      expect(p).toMatch(/install the dependencies yourself/i);
+      expect(p).toMatch(/never leave a command for the developer/i);
+      expect(p).toMatch(/`problems`.*only/i);
+    }
+  });
+
   it("lists checks and the screenshot command", () => {
     expect(prompt).toContain("npm test");
     expect(prompt).toContain("npm run lint");

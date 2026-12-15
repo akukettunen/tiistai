@@ -208,7 +208,11 @@ async function prepareWorktrees(
       throw new Error(multi ? `${unit.name}: kansiota ei löydy tai se ei ole git-repo (${unit.dir}).` : NOT_A_REPO);
     }
     const worktree = worktreeOf(ticketDir, unit);
-    await ensureWorktree(unit.dir, worktree, branchOf(ctx), unit.base_branch);
+    try {
+      await ensureWorktree(unit.dir, worktree, branchOf(ctx), unit.base_branch);
+    } catch (error) {
+      throw new Error(`${multi ? `${unit.name}: ` : ""}${(error as Error).message}`);
+    }
 
     // With one repo, screenshots and images live in its worktree and stay out of git.
     const local: string[] = multi ? [] : [`${SHOTS}/`, `${IMAGES}/`];

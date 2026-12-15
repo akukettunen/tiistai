@@ -52,6 +52,62 @@ async function subfolders(home: string, dir: string, opts: Required<Options>, de
   return names.slice(0, opts.max);
 }
 
+/** The branches origin has, as the repo last fetched them (loose refs and packed-refs). */
+async function originBranches(folder: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  const base = join(folder, ".git", "refs", "remotes", "origin");
+  async function walk(dir: string, prefix: string) {
+    let entries: Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) await walk(join(dir, e.name), `${prefix}${e.name}/`);
+      else if (e.name !== "HEAD") found.add(`${prefix}${e.name}`);
+    }
+  }
+  await walk(base, "");
+  try {
+    const packed = await readFile(join(folder, ".git", "packed-refs"), "utf8");
+    for (const m of packed.matchAll(/^[0-9a-f]+ refs\/remotes\/origin\/(.+)$/gm)) if (m[1] !== "HEAD") found.add(m[1]);
+  } catch {
+    // No packed refs.
+  }
+  return found;
+}
+
+/**
+ * The branch the repo deploys from: the checked-out branch when origin has it
+ * (a repo that deploys from prod), else origin's default, else main or master.
+ * null when nothing is known (no origin refs, or a linked worktree).
+ */
+async function deployBranch(folder: string, current: string | null): Promise<string | null> {
+  const remote = await originBranches(folder);
+  if (current && remote.has(current)) return current;
+  try {
+    const head = (await readFile(join(folder, ".git", "refs", "remotes", "origin", "HEAD"), "utf8")).trim();
+    const ref = /^ref: refs\/remotes\/origin\/(.+)$/.exec(head);
+    if (ref && remote.has(ref[1])) return ref[1];
+  } catch {
+    // origin's default is not recorded.
+  }
+  for (const name of ["main", "master"]) if (remote.has(name)) return name;
+  return null;
+}
+
+/** origin's address from the repo's config; undefined without one. */
+async function originUrl(folder: string): Promise<string | undefined> {
+  try {
+    const config = await readFile(join(folder, ".git", "config"), "utf8");
+    const section = /\[remote "origin"\]([^[]*)/.exec(config);
+    return section ? /^\s*url\s*=\s*(.+?)\s*$/m.exec(section[1])?.[1] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether the repo has an `origin` remote. A linked worktree (`.git` is a file) keeps its config elsewhere: assumed yes. */
 async function hasOrigin(folder: string): Promise<boolean> {
   try {
@@ -69,7 +125,16 @@ async function entry(path: string, name: string): Promise<FolderEntry> {
     () => false,
   );
   if (!isRepo) return { name, path, is_repo: false, branch: null };
-  return { name, path, is_repo: true, branch: await branchOf(path), remote: await hasOrigin(path) };
+  const branch = await branchOf(path);
+  return {
+    name,
+    path,
+    is_repo: true,
+    branch,
+    remote: await hasOrigin(path),
+    deploy_branch: await deployBranch(path, branch),
+    origin: await originUrl(path),
+  };
 }
 
 /**

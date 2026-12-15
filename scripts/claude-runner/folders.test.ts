@@ -50,6 +50,36 @@ describe("listFolders", () => {
     expect(d).toMatchObject({ is_repo: true, remote: true });
   });
 
+  it("finds the branch a repo deploys from: its own if origin has it, else origin's default, else main or master", async () => {
+    const refs = (repo: string, ...names: string[]) => {
+      mkdirSync(join(home, repo, ".git/refs/remotes/origin"), { recursive: true });
+      for (const n of names) {
+        mkdirSync(join(home, repo, ".git/refs/remotes/origin", n, ".."), { recursive: true });
+        writeFileSync(join(home, repo, ".git/refs/remotes/origin", n), "0123456789abcdef0123456789abcdef01234567\n");
+      }
+    };
+    // b is on "dev", which only exists on this Mac; origin's default is main.
+    refs("b", "main");
+    writeFileSync(join(home, "b/.git/refs/remotes/origin/HEAD"), "ref: refs/remotes/origin/main\n");
+    let [, b] = (await listFolders(home, "")).folders;
+    expect(b.deploy_branch).toBe("main");
+    // Once origin has "dev" too, the checked-out branch is the deploy branch (a repo that deploys from prod).
+    refs("b", "dev");
+    [, b] = (await listFolders(home, "")).folders;
+    expect(b.deploy_branch).toBe("dev");
+    // c knows origin only from packed-refs, without a default: master.
+    writeFileSync(join(home, "c/.git/packed-refs"), "# pack-refs\n0123456789abcdef0123456789abcdef01234567 refs/remotes/origin/master\n");
+    const [, , c] = (await listFolders(home, "")).folders;
+    expect(c.deploy_branch).toBe("master");
+  });
+
+  it("gives each repo's origin address, so two checkouts of one repo can be told apart", async () => {
+    writeFileSync(join(home, "b/.git/config"), '[remote "origin"]\n\turl = git@github.com:me/b.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n');
+    const [, b, c] = (await listFolders(home, "")).folders;
+    expect(b.origin).toBe("git@github.com:me/b.git");
+    expect(c.origin).toBeUndefined();
+  });
+
   it("refuses paths outside home, symlinks included", async () => {
     for (const path of ["/", join(home, ".."), join(home, "out"), `${home}-other`]) {
       await expect(listFolders(home, path)).rejects.toThrow("Kansio ei ole kotikansiossa");

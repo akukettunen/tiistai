@@ -28,6 +28,20 @@ async function branchExists(source: string, branch: string): Promise<boolean> {
   return (await gitOk(source, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)).ok;
 }
 
+/** Fetches origin/<base>; a base origin does not have is told in plain words, with the branches it has. */
+async function fetchBase(source: string, base: string): Promise<void> {
+  const fetched = await gitOk(source, "fetch", "--quiet", "origin", base);
+  if (fetched.ok) return;
+  if (!/couldn't find remote ref/i.test(fetched.output)) throw new Error(fetched.output);
+  const listed = await gitOk(source, "ls-remote", "--heads", "origin");
+  const heads = listed.ok ? [...listed.output.matchAll(/refs\/heads\/(\S+)/g)].map((m) => m[1]) : [];
+  const offer = ["main", "master", "prod", "production"].filter((b) => heads.includes(b));
+  const shown = (offer.length ? offer : heads).slice(0, 8).join(", ");
+  throw new Error(
+    `julkaisuhaaraa ${base} ei ole originissa (GitHubissa). Vaihda julkaisuhaara projektin asetuksista${shown ? `, esim. ${shown}` : ""}.`,
+  );
+}
+
 /** A worktree at `path` on `branch`, cut from the latest origin/<base> when the branch is new. */
 export async function ensureWorktree(source: string, path: string, branch: string, base: string): Promise<void> {
   if (existsSync(path)) {
@@ -35,7 +49,7 @@ export async function ensureWorktree(source: string, path: string, branch: strin
     if (current !== branch) throw new Error(`Worktree ${path} is on ${current}, expected ${branch}`);
     return;
   }
-  await git(source, "fetch", "--quiet", "origin", base);
+  await fetchBase(source, base);
   if (await branchExists(source, branch)) {
     await git(source, "worktree", "add", "--quiet", path, branch);
   } else {
