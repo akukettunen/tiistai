@@ -2,13 +2,33 @@
 
 import { useMemo, useState } from "react";
 import { Bot } from "lucide-react";
-import { claudeCodeLink, docToMarkdown, projectFolder, statusOnHandoff, ticketPrompt } from "@/lib/claude-link";
+import { claudeBadge, claudeCodeLink, docToMarkdown, projectFolder, statusOnHandoff, ticketPrompt } from "@/lib/claude-link";
 import { ALL_STATUSES, labelOf, ticketKey, type Ticket, type TicketStatus } from "@/lib/projects";
 import { createClient } from "@/lib/supabase/client";
 import { useProject } from "./project-workspace";
 import { Hint, primaryButton } from "./ui";
 
-type DepRow = { number: number; title: string; status: TicketStatus; project: { key: string } | null };
+/** "🤖 Claudella 14:05" while the ticket is with Claude; nothing otherwise. */
+export function ClaudeBadge({ ticket }: { ticket: Pick<Ticket, "status" | "handed_to_claude_at"> }) {
+  const at = claudeBadge(ticket);
+  if (!at) return null;
+  const date = new Date(at);
+  const time = date.toLocaleTimeString("fi-FI", { hour: "2-digit", minute: "2-digit" });
+  const sameDay = date.toDateString() === new Date().toDateString();
+  const when = sameDay ? time : date.toLocaleDateString("fi-FI", { day: "numeric", month: "numeric" });
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6c63ff]"
+      title={`Siirretty Claudelle ${date.toLocaleString("fi-FI")}`}
+      suppressHydrationWarning
+    >
+      <Bot size={12} aria-hidden />
+      Claudella {when}
+    </span>
+  );
+}
+
+type DepRow ={ number: number; title: string; status: TicketStatus; project: { key: string } | null };
 
 /**
  * "Siirrä Claudelle": opens a new Claude Code conversation in the Claude app, in the
@@ -43,12 +63,17 @@ export function ClaudeHandoff({ ticket }: { ticket: Ticket }) {
     });
     window.location.href = claudeCodeLink(folder, prompt);
     const next = statusOnHandoff(ticket.status);
-    if (next) await updateTicket(ticket.id, { status: next });
+    await updateTicket(ticket.id, {
+      handed_to_claude_at: new Date().toISOString(),
+      ...(next ? { status: next } : {}),
+    });
   }
 
   return (
     <section className="border-t border-[#f0f0f5] px-5 py-4">
-      <h3 className="mb-2 text-xs font-semibold text-[#6e6c7d]">Claude</h3>
+      <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">
+        Claude <ClaudeBadge ticket={ticket} />
+      </h3>
       <button type="button" className={primaryButton} disabled={!folder} onClick={() => void handOff()}>
         <Bot size={15} aria-hidden />
         Siirrä Claudelle

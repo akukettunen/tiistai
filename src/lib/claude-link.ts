@@ -61,6 +61,11 @@ export function claudeCodeLink(folder: string, prompt: string): string {
   return `claude://code/new?${params.toString().replace(/\+/g, "%20")}`;
 }
 
+/** When the ticket was handed to Claude, for the "Claudella" badge; null when no badge shows. */
+export function claudeBadge(t: { status: TicketStatus; handed_to_claude_at: string | null }): string | null {
+  return t.status === "done" || t.status === "cancelled" ? null : t.handed_to_claude_at;
+}
+
 /** Where a ticket goes when handed to Claude; null when it stays where it is. */
 export function statusOnHandoff(status: TicketStatus): TicketStatus | null {
   return status === "in_progress" || status === "in_review" || status === "done" ? null : "in_progress";

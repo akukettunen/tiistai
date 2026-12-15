@@ -63,6 +63,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     position: 0,
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
+    handed_to_claude_at: null,
     tag_ids: [],
     checklist: [],
     ...patch,
@@ -314,6 +315,11 @@ describe("mergeSaved", () => {
     expect(merged.planned_week).toBe("2026-12-07");
     expect(merged.updated_at).toBe("2026-12-11T10:00:00Z");
     expect(merged.tag_ids).toBe(local.tag_ids);
+  });
+
+  it("takes the Claude handoff time the database cleared (done or cancelled)", () => {
+    const local = ticket({ status: "in_progress", handed_to_claude_at: "2026-12-15T12:00:00Z" });
+    expect(mergeSaved(local, { ...local, handed_to_claude_at: null }).handed_to_claude_at).toBeNull();
   });
 });
 
@@ -590,6 +596,7 @@ describe("mergeSaved with milestones", () => {
     const merged = mergeSaved(local, {
       completed_at: null,
       planned_week: null,
+      handed_to_claude_at: null,
       updated_at: "2026-12-11T00:00:00Z",
       milestone_added_at: "2026-12-11T00:00:00Z",
     });

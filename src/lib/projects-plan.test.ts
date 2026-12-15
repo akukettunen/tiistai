@@ -47,6 +47,7 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     position: 0,
     created_at: "2026-12-01T00:00:00Z",
     updated_at: "2026-12-01T00:00:00Z",
+    handed_to_claude_at: null,
     tag_ids: [],
     checklist: [],
     ...patch,

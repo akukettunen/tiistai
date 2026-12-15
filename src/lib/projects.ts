@@ -127,6 +127,8 @@ export type Ticket = {
   position: number;
   created_at: string;
   updated_at: string;
+  /** When "Siirrä Claudelle" was clicked; cleared once the ticket is done or cancelled. */
+  handed_to_claude_at: string | null;
   /** From ticket_tags; not a column. */
   tag_ids: string[];
 };
@@ -784,10 +786,11 @@ export function shouldOfferShip(feature: Pick<Feature, "id" | "stage">, tickets:
  */
 export function mergeSaved(
   local: Ticket,
-  saved: Pick<Ticket, "completed_at" | "planned_week" | "updated_at" | "milestone_added_at">,
+  saved: Pick<Ticket, "completed_at" | "planned_week" | "updated_at" | "milestone_added_at" | "handed_to_claude_at">,
 ): Ticket {
   return {
     ...local,
+    handed_to_claude_at: saved.handed_to_claude_at,
     milestone_added_at: saved.milestone_added_at,
     completed_at: saved.completed_at,
     planned_week: saved.planned_week,

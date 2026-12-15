@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_PROMPT,
+  claudeBadge,
   claudeCodeLink,
   docToMarkdown,
   folderForSave,
@@ -91,6 +92,18 @@ describe("claudeCodeLink", () => {
     expect(url.pathname).toBe("/new");
     expect(url.searchParams.get("folder")).toBe("/Users/a/koodi app");
     expect(url.searchParams.get("q")).toBe("Rivi 1\nä & #");
+  });
+});
+
+describe("claudeBadge", () => {
+  const at = "2026-12-15T12:05:00Z";
+  it("shows when the ticket was handed to Claude", () => {
+    expect(claudeBadge({ status: "in_progress", handed_to_claude_at: at })).toBe(at);
+  });
+  it("is gone when never handed over, or once done or cancelled", () => {
+    expect(claudeBadge({ status: "in_progress", handed_to_claude_at: null })).toBeNull();
+    expect(claudeBadge({ status: "done", handed_to_claude_at: at })).toBeNull();
+    expect(claudeBadge({ status: "cancelled", handed_to_claude_at: at })).toBeNull();
   });
 });
 
