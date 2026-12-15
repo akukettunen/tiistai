@@ -19,7 +19,7 @@ const statusLabel = (status: string) => ALL_STATUSES.find((s) => s.id === status
 
 /**
  * "Riippuu tiketeistä": the tickets this one waits for, from any project.
- * Claude starts this ticket only once they are done and deployed.
+ * They are listed in the text "Siirrä Claudelle" opens the Claude conversation with.
  */
 export function DependencyPicker({ ticketId, notify }: { ticketId: string; notify: (text: string) => void }) {
   const supabase = useMemo(() => createClient(), []);

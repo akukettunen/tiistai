@@ -1,2 +1,0 @@
-{"type":"system","subtype":"init","session_id":"sess-2"}
-{"type":"result","subtype":"error_max_budget_usd","is_error":true,"session_id":"sess-2","total_cost_usd":2.05,"terminal_reason":"budget_exhausted","errors":["Reached maximum budget"],"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"modelUsage":{"claude-opus-5-5":{"inputTokens":9000,"outputTokens":4000,"cacheReadInputTokens":50000,"cacheCreationInputTokens":0,"costUSD":2.05}}}

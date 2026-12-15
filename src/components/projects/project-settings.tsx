@@ -6,13 +6,13 @@ import { X } from "lucide-react";
 import { DEFAULT_AREAS } from "@/lib/project-colors";
 import { PHASES, tagsOfKind, type ProjectPhase } from "@/lib/projects";
 import { OUTDATED_TEXT, pageIsOutdated } from "@/lib/app-version";
-import { parseRunnerSettings, runnerForSave, runnerSettingsProblem } from "@/lib/claude";
+import { folderForSave, folderProblem, projectFolder } from "@/lib/claude-link";
 import { useProject } from "./project-workspace";
-import { RunnerSettingsFields } from "./runner-settings";
 import {
   ColorPicker,
   Dialog,
   Field,
+  Hint,
   LogoPicker,
   dangerButton,
   ghostButton,
@@ -33,7 +33,7 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
   const [repoUrl, setRepoUrl] = useState(project.repo_url);
   const [checklist, setChecklist] = useState(project.release_checklist);
   const [checklistDraft, setChecklistDraft] = useState("");
-  const [runner, setRunner] = useState(() => parseRunnerSettings(project.runner));
+  const [folder, setFolder] = useState(() => projectFolder(project.runner));
 
   function addChecklistItem() {
     const text = checklistDraft.trim();
@@ -49,12 +49,11 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
     if (!cleanName) return setError("Anna projektille nimi.");
     // An old build does not know newer settings and would save over them.
     if (pageIsOutdated()) return setError(OUTDATED_TEXT);
-    const cleanRunner = { ...runner, local_folder: runner.local_folder.trim() };
-    const runnerProblem = runnerSettingsProblem(cleanRunner);
-    if (runnerProblem) return setError(runnerProblem);
+    const problem = folderProblem(folder);
+    if (problem) return setError(problem);
     const ok = await updateProject({
-      // Keys this build does not know (from a newer one) are kept as they are.
-      runner: runnerForSave(project.runner, cleanRunner),
+      // Other saved keys are kept as they are.
+      runner: folderForSave(project.runner, folder),
       name: cleanName,
       color,
       logo,
@@ -161,7 +160,18 @@ export function ProjectSettings({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
-        <RunnerSettingsFields value={runner} onChange={setRunner} />
+        <Field label="Kansio Macilla (Claude)">
+          <input
+            className={`${inputClass} font-mono text-[13px]`}
+            value={folder}
+            placeholder="/Users/…/koodi/sovellus"
+            onChange={(event) => setFolder(event.target.value)}
+          />
+          <Hint className="mt-1">
+            Repon kansio, tai kansio jossa projektin repot ovat. Siirrä Claudelle avaa keskustelun tässä kansiossa.
+            Polun saa Finderissa: valitse kansio ja paina ⌥⌘C.
+          </Hint>
+        </Field>
         {!hasAreas && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#f7f7fb] px-3 py-2 text-sm text-[#4a4858]">
             <span className="min-w-0 flex-1">

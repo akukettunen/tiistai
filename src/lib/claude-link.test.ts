@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_PROMPT,
+  claudeCodeLink,
+  docToMarkdown,
+  folderForSave,
+  folderProblem,
+  projectFolder,
+  statusOnHandoff,
+  ticketPrompt,
+} from "./claude-link";
+
+describe("docToMarkdown", () => {
+  it("turns a ticket doc into markdown with images", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Tavoite" }] },
+        {
+          type: "bulletList",
+          content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "a" }] }] }],
+        },
+        { type: "ticketImage", attrs: { path: "owner/abc.png" } },
+      ],
+    };
+    expect(docToMarkdown(doc, (p) => `images/${p.split("/")[1]}`)).toBe("## Tavoite\n\n- a\n\n![](images/abc.png)");
+  });
+});
+
+describe("project folder", () => {
+  it("reads local_folder from the saved settings, and nothing from junk", () => {
+    expect(projectFolder({ local_folder: " /Users/a/koodi/app " })).toBe("/Users/a/koodi/app");
+    expect(projectFolder(null)).toBe("");
+    expect(projectFolder({ local_folder: 3 })).toBe("");
+  });
+
+  it("saves the folder and keeps the other saved keys", () => {
+    expect(folderForSave({ local_folder: "/old", repos: [{ name: "web" }] }, "/new")).toEqual({
+      local_folder: "/new",
+      repos: [{ name: "web" }],
+    });
+    expect(folderForSave(null, "/new")).toEqual({ local_folder: "/new" });
+  });
+
+  it("needs an absolute folder, or none", () => {
+    expect(folderProblem("")).toBeNull();
+    expect(folderProblem("/Users/a/app")).toBeNull();
+    expect(folderProblem("koodi/app")).toMatch(/\//);
+  });
+});
+
+describe("ticketPrompt", () => {
+  const base = { key: "SUP-3", title: "Kirjautuminen", projectName: "Superpörssi", description: "Tee näin.", dependsOn: [] };
+
+  it("has the ticket and ends by asking to move it to done", () => {
+    const prompt = ticketPrompt(base);
+    expect(prompt).toContain("SUP-3 Kirjautuminen");
+    expect(prompt).toContain("Superpörssi");
+    expect(prompt).toContain("Tee näin.");
+    expect(prompt).toMatch(/ask me whether to move SUP-3 to done[\s\S]*update_ticket/);
+  });
+
+  it("starts with the ticket code and title, and asks Claude to name the conversation so", () => {
+    const prompt = ticketPrompt(base);
+    expect(prompt.startsWith("SUP-3 Kirjautuminen\n")).toBe(true);
+    expect(prompt).toContain('Name this conversation "SUP-3 Kirjautuminen"');
+  });
+
+  it("lists the tickets it depends on, with their state", () => {
+    const prompt = ticketPrompt({ ...base, dependsOn: [{ key: "SUP-1", title: "Taulut", status: "Valmis" }] });
+    expect(prompt).toContain("SUP-1: Taulut (Valmis)");
+  });
+
+  it("says when there is no description", () => {
+    expect(ticketPrompt({ ...base, description: "" })).toContain("(no description)");
+  });
+
+  it("cuts a long description to fit the app's limit and keeps the closing instruction", () => {
+    const prompt = ticketPrompt({ ...base, description: "x".repeat(30_000) });
+    expect(prompt.length).toBeLessThanOrEqual(MAX_PROMPT);
+    expect(prompt).toContain("get_ticket");
+    expect(prompt).toContain("move SUP-3 to done");
+  });
+});
+
+describe("claudeCodeLink", () => {
+  it("opens a new Code conversation in the folder with the prompt", () => {
+    const url = new URL(claudeCodeLink("/Users/a/koodi app", "Rivi 1\nä & #"));
+    expect(url.protocol).toBe("claude:");
+    expect(url.host).toBe("code");
+    expect(url.pathname).toBe("/new");
+    expect(url.searchParams.get("folder")).toBe("/Users/a/koodi app");
+    expect(url.searchParams.get("q")).toBe("Rivi 1\nä & #");
+  });
+});
+
+describe("statusOnHandoff", () => {
+  it("moves the ticket to in progress unless it is already there or further", () => {
+    expect(statusOnHandoff("todo")).toBe("in_progress");
+    expect(statusOnHandoff("backlog")).toBe("in_progress");
+    expect(statusOnHandoff("in_progress")).toBeNull();
+    expect(statusOnHandoff("in_review")).toBeNull();
+    expect(statusOnHandoff("done")).toBeNull();
+  });
+});

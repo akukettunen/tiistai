@@ -24,7 +24,7 @@ import { ticketPlan, ticketPlanPatch } from "@/lib/front-tickets";
 import { weekStart } from "@/lib/planning";
 import { Breadcrumb, type Crumb } from "./breadcrumb";
 import { Checklist, ChecklistCount } from "./checklist";
-import { ClaudeSection } from "./claude-section";
+import { ClaudeHandoff } from "./claude-handoff";
 import { DependencyPicker } from "./dependency-picker";
 import { useProject } from "./project-workspace";
 import { TagPicker } from "./tag-picker";
@@ -311,7 +311,7 @@ export function TicketPanel({ ticketId }: { ticketId: string }) {
         </Row>
       </dl>
 
-      <ClaudeSection ticket={ticket} />
+      <ClaudeHandoff ticket={ticket} />
 
       <section className="border-t border-[#f0f0f5] px-5 py-4">
         <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-[#6e6c7d]">

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   applyChecklistTicks,
   describeChecklist,
-  describeClaude,
   describeTicketTags,
   nextTicketTagIds,
   parseProjectRef,
@@ -260,43 +259,5 @@ describe("toChecklist", () => {
       Array.from({ length: 51 }, () => ({ text: "a", done: false })),
     ];
     for (const value of bad) expect(() => toChecklist(value), JSON.stringify(value)?.slice(0, 40)).toThrow(/checklist/);
-  });
-});
-
-describe("describeClaude", () => {
-  const none = {
-    claude_state: null,
-    claude_input_kind: null,
-    claude_model: null,
-    claude_cost_cap: null,
-    claude_paused_until: null,
-  } as const;
-  const run = (cost: number, tokens: number) => ({
-    input_tokens: tokens,
-    output_tokens: 0,
-    cache_read_tokens: 0,
-    cache_write_tokens: 0,
-    cost_usd: cost,
-  });
-
-  it("is null for a ticket Claude has not touched", () => {
-    expect(describeClaude(none, [])).toBeNull();
-  });
-
-  it("sums usage across runs", () => {
-    const described = describeClaude(
-      { ...none, claude_state: "review", claude_model: "claude-opus-5-5", claude_cost_cap: 10 },
-      [run(1.25, 1000), run(0.75, 500)],
-    );
-    expect(described).toMatchObject({
-      state: "review",
-      model: "claude-opus-5-5",
-      cost_cap: 10,
-      usage: { runs: 2, tokens: 1500, cost_usd: 2 },
-    });
-  });
-
-  it("leaves usage out when runs were not loaded", () => {
-    expect(describeClaude({ ...none, claude_state: "queued" }, null)).not.toHaveProperty("usage");
   });
 });

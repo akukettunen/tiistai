@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { NO_CLAUDE } from "./claude";
 import {
   canDragFeature,
   checklistProgress,
@@ -31,7 +30,6 @@ function ticket(patch: Partial<Ticket> = {}): Ticket {
     id: `t${seq}`,
     owner_id: "o",
     project_id: "p",
-    ...NO_CLAUDE,
     number: seq,
     title: `Ticket ${seq}`,
     description: { type: "doc", content: [] },

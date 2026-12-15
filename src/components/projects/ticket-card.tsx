@@ -4,7 +4,6 @@ import { Bug, Wrench } from "lucide-react";
 import { PRIORITY_TONE, TONES } from "@/lib/project-colors";
 import { PRIORITIES, effectiveMilestoneId, labelOf, tagsOfKind, ticketKey, type Ticket } from "@/lib/projects";
 import { ChecklistCount } from "./checklist";
-import { ClaudeBadge } from "./claude-section";
 import { useProject } from "./project-workspace";
 
 /** An area of the product (Frontend, MCP…): a chip tinted in the area's own colour. */
@@ -61,7 +60,6 @@ export function TicketCard({ ticket, dragging = false }: { ticket: Ticket; dragg
         <span className="font-mono text-[11px] text-[#8b8998]">{ticketKey(project, ticket)}</span>
         <TypeIcon type={ticket.type} />
         <ChecklistCount items={ticket.checklist} />
-        <ClaudeBadge ticket={ticket} />
         {priorityTone && (
           <span
             className="ml-auto rounded px-1 text-[10px] font-semibold uppercase tracking-wide"

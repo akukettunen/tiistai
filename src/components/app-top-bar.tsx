@@ -2,16 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { NewVersionNotice } from "@/components/new-version-notice";
-import { fetchFailedDeploys } from "@/lib/deploy-failures";
-import { createClient } from "@/lib/supabase/client";
 
 const TABS = [
   { href: "/", label: "Etusivu" },
   { href: "/board", label: "Tiistai" },
   { href: "/projects", label: "Projektit" },
-  { href: "/claude", label: "Claude" },
   // { href: "/putkiajo", label: "PutkiAjo" },
 ];
 
@@ -23,7 +20,6 @@ export function AppTopBar({
   search?: ReactNode;
 }) {
   const pathname = usePathname();
-  const waiting = useClaudeWaiting();
 
   return (
     <>
@@ -47,14 +43,6 @@ export function AppTopBar({
               }`}
             >
               {tab.label}
-              {tab.href === "/claude" && waiting > 0 && (
-                <span
-                  className="ml-1.5 rounded-full bg-[#e8a317] px-1.5 text-[11px] leading-[18px] text-white"
-                  aria-label={`${waiting} odottaa`}
-                >
-                  {waiting}
-                </span>
-              )}
             </Link>
           );
         })}
@@ -64,29 +52,4 @@ export function AppTopBar({
     <NewVersionNotice />
     </>
   );
-}
-
-/** Tickets waiting on the user (a question, a review or a failed deploy), read every 30 s. */
-function useClaudeWaiting(): number {
-  const supabase = useMemo(() => createClient(), []);
-  const [count, setCount] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      const { count: n, error } = await supabase
-        .from("tickets")
-        .select("id", { count: "exact", head: true })
-        .in("claude_state", ["needs_input", "review"]);
-      const deploys = await fetchFailedDeploys(supabase);
-      if (!cancelled && !error) setCount((n ?? 0) + deploys.failed.size);
-    }
-    const first = window.setTimeout(() => void load(), 0);
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(first);
-      window.clearInterval(timer);
-    };
-  }, [supabase]);
-  return count;
 }
