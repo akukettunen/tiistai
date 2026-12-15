@@ -32,6 +32,11 @@ async function branchExists(source: string, branch: string): Promise<boolean> {
 async function fetchBase(source: string, base: string): Promise<void> {
   const fetched = await gitOk(source, "fetch", "--quiet", "origin", base);
   if (fetched.ok) return;
+  if (/'origin' does not appear to be a git repository|no such remote/i.test(fetched.output)) {
+    throw new Error(
+      "Repolla ei ole GitHub-yhteyttä (originia), joten Claude ei voi hakea julkaisuhaaraa eikä julkaista. Lisää repo GitHubiin ja aseta se originiksi, tai kytke repo pois projektin asetuksista.",
+    );
+  }
   if (!/couldn't find remote ref/i.test(fetched.output)) throw new Error(fetched.output);
   const listed = await gitOk(source, "ls-remote", "--heads", "origin");
   const heads = listed.ok ? [...listed.output.matchAll(/refs\/heads\/(\S+)/g)].map((m) => m[1]) : [];

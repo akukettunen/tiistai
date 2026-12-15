@@ -466,6 +466,14 @@ describe("jobs", () => {
     expect(deps.previews.running()).toEqual([]);
   });
 
+  it("a repo with no GitHub connection (no origin) is told in plain words", async () => {
+    spawnSync("git", ["remote", "remove", "origin"], { cwd: repos.source });
+    await buildJob(deps, "t1", signal);
+    expect(ticket().claude_state).toBe("failed");
+    expect(ticket().claude_error).toMatch(/^Repolla ei ole GitHub-yhteyttä \(originia\)/);
+    expect(ai.calls).toHaveLength(0);
+  });
+
   it("preview request restarts the preview for a ticket in review", async () => {
     await buildJob(deps, "t1", signal);
     deps.previews.stopAll();
