@@ -1,4 +1,4 @@
-import type { RichText, TicketStatus } from "./projects";
+import type { RichText, TicketStatus, TicketType } from "./projects";
 
 /**
  * "Siirrä Claudelle": a ticket opens as a new Claude Code conversation in the
@@ -33,7 +33,23 @@ export type PromptInput = {
   /** The description as Markdown. */
   description: string;
   dependsOn: { key: string; title: string; status: string }[];
+  /** The branch the ticket's work goes on (ticketBranch, or the ticket's own Branch field). */
+  branch: string;
 };
+
+/** The ticket's branch: fix/ for bugs, chore/ for chores, feature/ otherwise; key + short title slug. */
+export function ticketBranch(type: TicketType, key: string, title: string): string {
+  const prefix = type === "bug" ? "fix" : type === "chore" ? "chore" : "feature";
+  const slug = title
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+  return `${prefix}/${key.toLowerCase()}${slug ? `-${slug}` : ""}`;
+}
 
 /** What the new conversation starts with: the ticket, and how to finish it. */
 export function ticketPrompt(t: PromptInput): string {
@@ -44,7 +60,11 @@ export function ticketPrompt(t: PromptInput): string {
     : "";
   const tail =
     `${deps}\n\n---\nThis is Tiistai ticket ${t.key}. Name this conversation "${name}" if you can. ` +
-    `Work on it with me here. ` +
+    `Work on it with me here.\n\n` +
+    `Before you change any file: this folder may hold uncommitted work that belongs to other tickets. ` +
+    `Do not build on it and do not commit it. Fetch origin and make your own git worktree on a new branch ` +
+    `${t.branch} from the latest origin version of the branch that is deployed (main, prod or whatever production deploys from; check the deploy config and origin's branches, and ask me if it is unclear), and do all of this ticket's work there ` +
+    `(in each repo you change, if the folder holds several). Commit the ticket's work on that branch.\n\n` +
     `You can read the ticket with the Tiistai tools (get_ticket). ` +
     `When we're done, ask me whether to move ${t.key} to done. ` +
     `If I say yes, set its status to done with the Tiistai tools (update_ticket).`;

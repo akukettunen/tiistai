@@ -8,6 +8,7 @@ import {
   folderProblem,
   projectFolder,
   statusOnHandoff,
+  ticketBranch,
   ticketPrompt,
 } from "./claude-link";
 
@@ -51,7 +52,7 @@ describe("project folder", () => {
 });
 
 describe("ticketPrompt", () => {
-  const base = { key: "SUP-3", title: "Kirjautuminen", projectName: "Superpörssi", description: "Tee näin.", dependsOn: [] };
+  const base = { key: "SUP-3", title: "Kirjautuminen", projectName: "Superpörssi", description: "Tee näin.", dependsOn: [], branch: "feature/sup-3-kirjautuminen" };
 
   it("has the ticket and ends by asking to move it to done", () => {
     const prompt = ticketPrompt(base);
@@ -92,6 +93,46 @@ describe("claudeCodeLink", () => {
     expect(url.pathname).toBe("/new");
     expect(url.searchParams.get("folder")).toBe("/Users/a/koodi app");
     expect(url.searchParams.get("q")).toBe("Rivi 1\nä & #");
+  });
+});
+
+describe("ticketBranch", () => {
+  it("is fix/ for bugs and feature/ otherwise, with the key and a plain slug of the title", () => {
+    expect(ticketBranch("bug", "EPE-301", "Kirjautuminen ei toimi Äänestyksessä!")).toBe(
+      "fix/epe-301-kirjautuminen-ei-toimi-aanestyksessa",
+    );
+    expect(ticketBranch("feature", "SUP-3", "Uusi näkymä")).toBe("feature/sup-3-uusi-nakyma");
+    expect(ticketBranch("chore", "SUP-4", "Päivitä riippuvuudet")).toBe("chore/sup-4-paivita-riippuvuudet");
+  });
+
+  it("keeps the slug short and ends it cleanly", () => {
+    const branch = ticketBranch("feature", "SUP-5", "a".repeat(30) + " " + "b".repeat(30));
+    expect(branch.length).toBeLessThanOrEqual(60);
+    expect(branch.endsWith("-")).toBe(false);
+  });
+
+  it("falls back to the key when the title has nothing usable", () => {
+    expect(ticketBranch("feature", "SUP-6", "???")).toBe("feature/sup-6");
+  });
+});
+
+describe("ticketPrompt branch rules", () => {
+  it("tells Claude to work on its own branch and work copy from the latest main, not on uncommitted work", () => {
+    const prompt = ticketPrompt({
+      key: "SUP-3",
+      title: "T",
+      projectName: "P",
+      description: "",
+      dependsOn: [],
+      branch: "feature/sup-3-t",
+    });
+    expect(prompt).toContain("feature/sup-3-t");
+    expect(prompt).toMatch(/worktree/);
+    expect(prompt).toMatch(/uncommitted/);
+    expect(prompt).toMatch(/origin/);
+    expect(prompt).toMatch(/deployed/);
+    expect(prompt).toMatch(/prod/);
+    expect(prompt).toMatch(/[Cc]ommit/);
   });
 });
 

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Bot } from "lucide-react";
-import { claudeBadge, claudeCodeLink, docToMarkdown, projectFolder, statusOnHandoff, ticketPrompt } from "@/lib/claude-link";
+import { claudeBadge, claudeCodeLink, docToMarkdown, projectFolder, statusOnHandoff, ticketBranch, ticketPrompt } from "@/lib/claude-link";
 import { ALL_STATUSES, labelOf, ticketKey, type Ticket, type TicketStatus } from "@/lib/projects";
 import { createClient } from "@/lib/supabase/client";
 import { useProject } from "./project-workspace";
@@ -50,8 +50,10 @@ export function ClaudeHandoff({ ticket }: { ticket: Ticket }) {
       : { data: [] as DepRow[], error: null };
     if (deps.error || rows.error) return setError("Riippuvuuksien haku epäonnistui. Yritä uudelleen.");
     const key = ticketKey(project, ticket);
+    const branch = ticket.branch.trim() || ticketBranch(ticket.type, key, ticket.title);
     const prompt = ticketPrompt({
       key,
+      branch,
       title: ticket.title,
       projectName: project.name,
       description: docToMarkdown(ticket.description),
@@ -65,6 +67,7 @@ export function ClaudeHandoff({ ticket }: { ticket: Ticket }) {
     const next = statusOnHandoff(ticket.status);
     await updateTicket(ticket.id, {
       handed_to_claude_at: new Date().toISOString(),
+      ...(branch !== ticket.branch ? { branch } : {}),
       ...(next ? { status: next } : {}),
     });
   }
