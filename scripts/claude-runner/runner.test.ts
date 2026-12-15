@@ -6,7 +6,7 @@ import type { ClaudeRequest } from "../../src/lib/claude";
 import type { Db, TicketJob, TicketPatch } from "./db";
 import type { JobDeps } from "./jobs";
 import { Previews } from "./previews";
-import { Runner, type Jobs, type RunnerHooks } from "./runner";
+import { Runner, type Jobs, type RunnerHooks, toolEnvDefaults } from "./runner";
 
 type Pending = { id: string; request: ClaudeRequest; paused_until?: string | null };
 
@@ -285,3 +285,17 @@ describe("Runner folder queries", () => {
     expect(t.deleted[0].getTime()).toBe(t.clock.getTime() - 3_600_000);
   });
 });
+
+describe("toolEnvDefaults", () => {
+  it("switches off corepack's compile cache, which crashes pnpm 11 (ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING)", () => {
+    const env = {} as NodeJS.ProcessEnv;
+    toolEnvDefaults(env);
+    expect(env.DISABLE_V8_COMPILE_CACHE).toBe("1");
+  });
+  it("keeps a value the developer set", () => {
+    const env = { DISABLE_V8_COMPILE_CACHE: "0" } as unknown as NodeJS.ProcessEnv;
+    toolEnvDefaults(env);
+    expect(env.DISABLE_V8_COMPILE_CACHE).toBe("0");
+  });
+});
+

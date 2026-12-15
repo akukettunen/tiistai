@@ -281,7 +281,17 @@ async function selfUpdate(selfDir: string, log: (l: string) => void): Promise<bo
   }
 }
 
+/**
+ * Environment every tool the runner starts inherits. Corepack's bundled
+ * compile cache breaks ESM package managers such as pnpm 11
+ * (ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING); its own switch turns it off.
+ */
+export function toolEnvDefaults(env: NodeJS.ProcessEnv): void {
+  env.DISABLE_V8_COMPILE_CACHE ??= "1";
+}
+
 async function main() {
+  toolEnvDefaults(process.env);
   const cfg = loadConfig();
   // `claude setup-token` output, if the developer stored it in config.env: the CLI
   // then uses the subscription without depending on the interactive login.
